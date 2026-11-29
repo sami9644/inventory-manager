@@ -9,7 +9,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-app = Flask(__name__)
+# Frontend lives in ../web (templates + static), maintained separately from the API.
+app = Flask(__name__, template_folder="../web/templates", static_folder="../web/static")
 app.secret_key = os.getenv("SECRET_KEY", "super-secret-shop-key-change-me")
 
 # Supabase PostgreSQL Connection URI (e.g., postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres)

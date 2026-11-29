@@ -1,0 +1,6 @@
+# Secrets: never commit. Each developer keeps their own copy.
+.env
+
+# Python
+__pycache__/
+*.pyc
