@@ -1,0 +1,76 @@
+{# Layout for every signed-in page: sidebar + top bar + content.
+   A page extends this and fills: title, page_title, page_actions (optional),
+   page_styles (optional), content, page_scripts. #}
+{% extends "base.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{% block body_class %}page-app{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
+{% block page_styles %}{% endblock %}
+{% endblock %}
+
+{% block body %}
+{% set nav_items = [
+  ("dashboard", "Dashboard", "home"),
+  ("products", "Products", "box"),
+  ("inventory", "Inventory", "swap"),
+  ("reports", "Reports", "chart"),
+  ("users", "Users", "users"),
+] %}
+<div class="app" data-login-url="{{ url_for('login') }}">
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <div class="sidebar__brand">
+      <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="" width="32" height="32">
+      <span>Inventory Manager</span>
+      <button type="button" class="icon-btn sidebar__close" data-nav-close aria-label="Close menu">{{ icon("x") }}</button>
+    </div>
+
+    <nav class="sidebar__nav">
+      {% for endpoint, label, icon_name in nav_items %}
+        {% set active = request.endpoint == endpoint %}
+        <a href="{{ url_for(endpoint) }}" class="nav-link{{ ' is-active' if active }}"{{ ' aria-current="page"' | safe if active }}>
+          {{ icon(icon_name) }}<span>{{ label }}</span>
+        </a>
+      {% endfor %}
+
+      <p class="sidebar__section">Employee app</p>
+      {% set active = request.endpoint == "telegram" %}
+      <a href="{{ url_for('telegram') }}" class="nav-link{{ ' is-active' if active }}"{{ ' aria-current="page"' | safe if active }}>
+        {{ icon("send") }}<span>Telegram demo</span>
+      </a>
+    </nav>
+
+    <div class="sidebar__footer">
+      <span class="avatar" data-user-initials aria-hidden="true"></span>
+      <div class="sidebar__user">
+        <span class="sidebar__user-name" data-user-name></span>
+        <span class="sidebar__user-role" data-user-role></span>
+      </div>
+      {# Mock mode: app-shell.js signs out in the browser. Later: point href at the backend's logout route. #}
+      <a href="{{ url_for('login') }}" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</a>
+    </div>
+  </aside>
+  <div class="sidebar-backdrop" data-nav-close hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="icon-btn topbar__menu" data-nav-open aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">{{ icon("menu") }}</button>
+      <h1 class="topbar__title">{% block page_title %}{% endblock %}</h1>
+      <div class="topbar__actions">{% block page_actions %}{% endblock %}</div>
+    </header>
+
+    <main class="content" id="content">
+      {% include "partials/_flash.html" %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script>
+{% block page_scripts %}{% endblock %}
+{% endblock %}
