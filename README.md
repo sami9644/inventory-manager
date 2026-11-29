@@ -23,17 +23,53 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 
 ```text
 .
-├── app.py              # Flask application, auth, CRUD, stock & sales routes
-├── schema.sql          # PostgreSQL database tables and indexes
-├── .env                # Environment variables (DB URI, admin credentials)
-├── README.md           # Project documentation
-└── templates/          # Jinja2 HTML templates (to be added)
-    ├── login.html
-    ├── dashboard.html
-    ├── products.html
-    ├── stock_history.html
-    └── new_sale.html
+├── api/                    # Backend (Flask)
+│   ├── app.py              # Flask application, auth, CRUD, stock & sales routes
+│   ├── requirements.txt    # Python dependencies
+│   └── schema.sql          # PostgreSQL database tables and indexes
+├── web/                    # Frontend (served by Flask)
+│   ├── preview.py          # Dev-only server to view pages without the backend
+│   ├── templates/          # Jinja2 HTML templates
+│   │   ├── base.html       # Page skeleton shared by every page
+│   │   ├── layouts/
+│   │   │   └── app.html    # Sidebar + top bar for signed-in pages
+│   │   ├── partials/       # Reusable fragments (flash messages, icons)
+│   │   ├── login.html
+│   │   └── dashboard.html  # (products, inventory, users, reports, telegram to come)
+│   └── static/
+│       ├── css/
+│       │   ├── main.css    # Colors, typography, forms, buttons, cards, badges
+│       │   ├── layout.css  # Sidebar + top bar
+│       │   └── pages/      # One stylesheet per page
+│       ├── js/
+│       │   ├── core/       # Shared by every page: config, store, api, ui, app-shell
+│       │   ├── mock/       # Sample data (removed once the real API is connected)
+│       │   └── pages/      # One script per page
+│       └── images/
+├── .env                    # Environment variables — not committed (see .gitignore)
+└── README.md               # Project documentation
 ```
+
+Flask is pointed at the frontend in `api/app.py`:
+
+```python
+app = Flask(__name__, template_folder="../web/templates", static_folder="../web/static")
+```
+
+## Frontend Preview (no backend needed)
+
+The frontend in `web/` runs on mock data, so it can be developed and reviewed without the database or `api/app.py`:
+
+```bash
+pip install flask
+python web/preview.py
+```
+
+Open `http://127.0.0.1:5001/login` (not the `.html` file itself) and sign in with `admin` / `admin123`.
+
+* `web/preview.py` only displays the templates; it has no backend logic and is not deployed.
+* All sample data lives in `web/static/js/mock/mock-data.js`. Pages read and change it only through `web/static/js/core/api.js`, the single file to switch to real Flask API calls later (set `useMockApi: false` in `web/static/js/core/config.js`).
+* Changes made in the demo are saved in the browser. To start over, run `Store.reset()` in the browser console.
 
 ## Database Schema Overview
 
@@ -47,7 +83,7 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 ### 1. Install Python Dependencies
 
 ```bash
-pip install flask psycopg2-binary python-dotenv
+pip install -r api/requirements.txt
 ```
 
 ### 2. Configure Environment Variables
@@ -66,13 +102,19 @@ SECRET_KEY=your_random_flask_secret_key
 Run `schema.sql` against your Supabase SQL Editor or local PostgreSQL database:
 
 ```bash
-psql "$DATABASE_URL" -f schema.sql
+psql "$DATABASE_URL" -f api/schema.sql
 ```
 
 ### 4. Run the Application
 
 ```bash
-python app.py
+python api/app.py
+```
+
+For production with gunicorn:
+
+```bash
+gunicorn --chdir api app:app
 ```
 
 The server starts in debug mode at `http://127.0.0.1:5000`.

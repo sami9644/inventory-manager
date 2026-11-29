@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}Sign in · Inventory Manager{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css') }}">
+{% endblock %}
+
+{% block body %}
+<main class="auth">
+  <section class="auth-card" aria-labelledby="login-heading">
+    <header class="auth-card__header">
+      <img class="auth-card__logo" src="{{ url_for('static', filename='images/logo.svg') }}" alt="" width="48" height="48">
+      <h1 id="login-heading">Inventory Manager</h1>
+      <p class="muted">Sign in with your admin account</p>
+    </header>
+
+    {% include "partials/_flash.html" %}
+
+    {# Contract with the backend: POST /login, fields "username" and "password".
+       While APP_CONFIG.useMockApi is true, login.js handles the submit instead. #}
+    <form id="login-form" class="form" method="post" action="{{ url_for('login') }}"
+          data-success-url="{{ url_for('dashboard') }}">
+      <div class="flash flash--error" id="login-alert" role="alert" hidden></div>
+
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text"
+               autocomplete="username" autocapitalize="none" spellcheck="false"
+               maxlength="150" required autofocus
+               aria-describedby="username-error"
+               value="{{ request.form.get('username', '') }}">
+        <p class="field__error" id="username-error"></p>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="password-wrap">
+          <input id="password" name="password" type="password"
+                 autocomplete="current-password" maxlength="256" required
+                 aria-describedby="password-error">
+          <button type="button" class="password-toggle" data-toggle-password="password"
+                  aria-controls="password" aria-pressed="false">Show</button>
+        </div>
+        <p class="field__error" id="password-error"></p>
+      </div>
+
+      <button type="submit" class="btn btn--primary btn--block">Sign in</button>
+    </form>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/login.js') }}" defer></script>
+{% endblock %}
