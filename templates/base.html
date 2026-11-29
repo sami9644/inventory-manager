@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Inventory Manager{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/logo.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  {% block body %}{% endblock %}
+
+  {# Shared data layer, loaded on every page in this order. #}
+  <script src="{{ url_for('static', filename='js/core/config.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/mock/mock-data.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/core/store.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/core/api.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
