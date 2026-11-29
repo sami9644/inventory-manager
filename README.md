@@ -28,12 +28,25 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 │   ├── requirements.txt    # Python dependencies
 │   └── schema.sql          # PostgreSQL database tables and indexes
 ├── web/                    # Frontend (served by Flask)
+│   ├── preview.py          # Dev-only server to view pages without the backend
 │   ├── templates/          # Jinja2 HTML templates
-│   │   ├── base.html       # Shared page skeleton
-│   │   ├── partials/       # Reusable fragments (e.g. flash messages)
-│   │   └── login.html      # (dashboard, products, stock_history, new_sale to come)
-│   └── static/             # CSS, JavaScript, images
-├── .env                    # Environment variables (DB URI, admin credentials)
+│   │   ├── base.html       # Page skeleton shared by every page
+│   │   ├── layouts/
+│   │   │   └── app.html    # Sidebar + top bar for signed-in pages
+│   │   ├── partials/       # Reusable fragments (flash messages, icons)
+│   │   ├── login.html
+│   │   └── dashboard.html  # (products, inventory, users, reports, telegram to come)
+│   └── static/
+│       ├── css/
+│       │   ├── main.css    # Colors, typography, forms, buttons, cards, badges
+│       │   ├── layout.css  # Sidebar + top bar
+│       │   └── pages/      # One stylesheet per page
+│       ├── js/
+│       │   ├── core/       # Shared by every page: config, store, api, ui, app-shell
+│       │   ├── mock/       # Sample data (removed once the real API is connected)
+│       │   └── pages/      # One script per page
+│       └── images/
+├── .env                    # Environment variables — not committed (see .gitignore)
 └── README.md               # Project documentation
 ```
 
@@ -49,13 +62,13 @@ The frontend in `web/` runs on mock data, so it can be developed and reviewed wi
 
 ```bash
 pip install flask
-python api/preview.py
+python web/preview.py
 ```
 
 Open `http://127.0.0.1:5001/login` (not the `.html` file itself) and sign in with `admin` / `admin123`.
 
-* `api/preview.py` only displays the templates; it has no backend logic and is not deployed.
-* All sample data lives in `web/static/js/mock-data.js`. Pages read and change it only through `web/static/js/api.js`, the single file to switch to real Flask API calls later (set `useMockApi: false` in `web/static/js/config.js`).
+* `web/preview.py` only displays the templates; it has no backend logic and is not deployed.
+* All sample data lives in `web/static/js/mock/mock-data.js`. Pages read and change it only through `web/static/js/core/api.js`, the single file to switch to real Flask API calls later (set `useMockApi: false` in `web/static/js/core/config.js`).
 * Changes made in the demo are saved in the browser. To start over, run `Store.reset()` in the browser console.
 
 ## Database Schema Overview

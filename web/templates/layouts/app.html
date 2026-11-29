@@ -1,9 +1,15 @@
 {# Layout for every signed-in page: sidebar + top bar + content.
-   A page extends this and fills: title, page_title, page_actions (optional), content, page_scripts. #}
+   A page extends this and fills: title, page_title, page_actions (optional),
+   page_styles (optional), content, page_scripts. #}
 {% extends "base.html" %}
 {% from "partials/_icons.html" import icon %}
 
 {% block body_class %}page-app{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
+{% block page_styles %}{% endblock %}
+{% endblock %}
 
 {% block body %}
 {% set nav_items = [
@@ -64,7 +70,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/ui.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/app-shell.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script>
 {% block page_scripts %}{% endblock %}
 {% endblock %}

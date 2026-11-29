@@ -3,11 +3,11 @@ Frontend preview server (development only).
 
 Renders the pages in web/templates so they can be viewed without the real
 backend or a database. It contains no business logic: every page gets its data
-from the JavaScript mock layer (static/js/api.js).
+from the JavaScript mock layer (static/js/core/api.js).
 
 Run from the project root:
     pip install flask
-    python api/preview.py
+    python web/preview.py
 Then open http://127.0.0.1:5001/login in a browser.
 (Opening the .html files directly from disk won't work: the {% %} / {{ }}
 template tags only render when Flask serves the page.)
@@ -18,7 +18,7 @@ from pathlib import Path
 
 from flask import Flask, render_template
 
-# Project root / web, so this works whether the script sits in api/ or web/.
+# Project root / web, so this works wherever this script sits (it lives in web/).
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 app = Flask(

@@ -4,6 +4,10 @@
 {% block title %}Dashboard · Inventory Manager{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
 
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dashboard.css') }}">
+{% endblock %}
+
 {% block content %}
 <p class="page-intro" id="greeting">Overview of your stock.</p>
 
@@ -78,5 +82,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-<script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/pages/dashboard.js') }}" defer></script>
 {% endblock %}
