@@ -30,7 +30,7 @@
                autocomplete="username" autocapitalize="none" spellcheck="false"
                maxlength="150" required autofocus
                aria-describedby="username-error"
-               value="{{ request.form.get('username', '') }}">
+               >
         <p class="field__error" id="username-error"></p>
       </div>
 
@@ -53,5 +53,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/pages/login.js') }}" defer></script>
+<!-- <script src="{{ url_for('static', filename='js/pages/login.js') }}" defer></script> -->
 {% endblock %}

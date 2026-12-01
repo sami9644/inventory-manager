@@ -6,7 +6,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from flask import Flask, request, session, redirect, url_for, render_template, flash, jsonify
 from dotenv import load_dotenv
-
+ 
 load_dotenv()
 
 app = Flask(__name__)
@@ -20,6 +20,9 @@ ADMIN_PASS = os.getenv("admin_pass", "admin123")
 
 def get_db():
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+
+
+
 
 
 def login_required(f):

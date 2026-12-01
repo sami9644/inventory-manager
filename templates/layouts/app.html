@@ -14,10 +14,9 @@
 {% block body %}
 {% set nav_items = [
   ("dashboard", "Dashboard", "home"),
-  ("products", "Products", "box"),
-  ("inventory", "Inventory", "swap"),
-  ("reports", "Reports", "chart"),
-  ("users", "Users", "users"),
+  ("list_products", "Products", "box"),
+  ("stock_history", "Stock history", "swap"),
+  ("create_sale", "New sale", "chart"),
 ] %}
 <div class="app" data-login-url="{{ url_for('login') }}">
   <aside class="sidebar" id="sidebar" aria-label="Main navigation">
@@ -34,22 +33,15 @@
           {{ icon(icon_name) }}<span>{{ label }}</span>
         </a>
       {% endfor %}
-
-      <p class="sidebar__section">Employee app</p>
-      {% set active = request.endpoint == "telegram" %}
-      <a href="{{ url_for('telegram') }}" class="nav-link{{ ' is-active' if active }}"{{ ' aria-current="page"' | safe if active }}>
-        {{ icon("send") }}<span>Telegram demo</span>
-      </a>
     </nav>
 
     <div class="sidebar__footer">
       <span class="avatar" data-user-initials aria-hidden="true"></span>
       <div class="sidebar__user">
-        <span class="sidebar__user-name" data-user-name></span>
+        <span class="sidebar__user-name" data-user-name>{{ session.get("admin_user", "") }}</span>
         <span class="sidebar__user-role" data-user-role></span>
       </div>
-      {# Mock mode: app-shell.js signs out in the browser. Later: point href at the backend's logout route. #}
-      <a href="{{ url_for('login') }}" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</a>
+      <a href="{{ url_for('logout') }}" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</a>
     </div>
   </aside>
   <div class="sidebar-backdrop" data-nav-close hidden></div>
@@ -70,7 +62,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script>
+<!-- <script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script> -->
 {% block page_scripts %}{% endblock %}
 {% endblock %}

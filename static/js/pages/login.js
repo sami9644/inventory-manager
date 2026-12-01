@@ -54,36 +54,36 @@
     });
   });
 
-  form.addEventListener("submit", async (event) => {
-    showAlert("");
+  // form.addEventListener("submit", async (event) => {
+  //   showAlert("");
 
-    let firstInvalid = null;
-    Object.keys(rules).forEach((name) => {
-      const input = form.elements[name];
-      if (!validateField(input) && !firstInvalid) firstInvalid = input;
-    });
-    if (firstInvalid) {
-      event.preventDefault();
-      firstInvalid.focus();
-      return;
-    }
+  //   let firstInvalid = null;
+  //   Object.keys(rules).forEach((name) => {
+  //     const input = form.elements[name];
+  //     if (!validateField(input) && !firstInvalid) firstInvalid = input;
+  //   });
+  //   if (firstInvalid) {
+  //     event.preventDefault();
+  //     firstInvalid.focus();
+  //     return;
+  //   }
 
-    setBusy(true);
-    if (!Api.isMock) return; // real backend: let the browser submit the form
+  //   setBusy(true);
+  //   if (!Api.isMock) return; // real backend: let the browser submit the form
 
-    event.preventDefault();
-    const result = await Api.login(form.elements.username.value, form.elements.password.value);
+  //   event.preventDefault();
+  //   const result = await Api.login(form.elements.username.value, form.elements.password.value);
 
-    if (result.ok) {
-      window.location.href = form.dataset.successUrl;
-      return;
-    }
+  //   if (result.ok) {
+  //     window.location.href = form.dataset.successUrl;
+  //     return;
+  //   }
 
-    setBusy(false);
-    showAlert(result.error);
-    form.elements.password.value = "";
-    form.elements.password.focus();
-  });
+  //   setBusy(false);
+  //   showAlert(result.error);
+  //   form.elements.password.value = "";
+  //   form.elements.password.focus();
+  // });
 
   // Show / hide password.
   document.querySelectorAll("[data-toggle-password]").forEach((toggle) => {

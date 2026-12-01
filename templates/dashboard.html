@@ -9,78 +9,125 @@
 {% endblock %}
 
 {% block content %}
-<p class="page-intro" id="greeting">Overview of your stock.</p>
+<header class="page-header">
+  <p class="page-intro" id="greeting">Daily sales &amp; stock overview for {{ report_date.strftime('%b %d, %Y') }}.</p>
+  <form method="get" action="{{ url_for('dashboard') }}" class="date-filter">
+    <label for="report-date">Date</label>
+    <input id="report-date" type="date" name="date" value="{{ report_date.isoformat() }}">
+    <button type="submit">Filter</button>
+  </form>
+</header>
 
-<section class="stat-grid" aria-label="Inventory summary">
-  <a class="stat-card" href="{{ url_for('products') }}">
-    <span class="stat-card__icon">{{ icon("box") }}</span>
-    <span class="stat-card__label">Total products</span>
-    <strong class="stat-card__value" data-stat="products">–</strong>
-    <span class="stat-card__hint">Active items in the catalog</span>
-  </a>
-  <a class="stat-card" href="{{ url_for('products') }}">
+<section class="stat-grid" aria-label="Daily sales and stock summary">
+  <div class="stat-card">
     <span class="stat-card__icon">{{ icon("tag") }}</span>
-    <span class="stat-card__label">Categories</span>
-    <strong class="stat-card__value" data-stat="categories">–</strong>
-    <span class="stat-card__hint">Product groups</span>
-  </a>
-  <a class="stat-card stat-card--warning" href="{{ url_for('products') }}">
+    <span class="stat-card__label">Transactions</span>
+    <strong class="stat-card__value">{{ summary.total_transactions or 0 }}</strong>
+    <span class="stat-card__hint">Sales on {{ report_date.strftime('%b %d') }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("box") }}</span>
+    <span class="stat-card__label">Revenue</span>
+    <strong class="stat-card__value">{{ "%.2f"|format(summary.total_revenue or 0) }}</strong>
+    <span class="stat-card__hint">Total collected</span>
+  </div>
+  <a class="stat-card stat-card--warning" href="{{ url_for('list_products') }}">
     <span class="stat-card__icon">{{ icon("alert") }}</span>
-    <span class="stat-card__label">Low stock</span>
-    <strong class="stat-card__value" data-stat="lowStock">–</strong>
-    <span class="stat-card__hint">At or below minimum</span>
+    <span class="stat-card__label">Low / out of stock</span>
+    <strong class="stat-card__value">{{ low_stock|length }}</strong>
+    <span class="stat-card__hint">At or below reorder level</span>
   </a>
-  <a class="stat-card stat-card--danger" href="{{ url_for('products') }}">
-    <span class="stat-card__icon">{{ icon("x-circle") }}</span>
-    <span class="stat-card__label">Out of stock</span>
-    <strong class="stat-card__value" data-stat="outOfStock">–</strong>
-    <span class="stat-card__hint">Need restocking now</span>
+  <a class="stat-card" href="{{ url_for('create_sale') }}">
+    <span class="stat-card__icon">{{ icon("arrow-out") }}</span>
+    <span class="stat-card__label">New sale</span>
+    <strong class="stat-card__value">+</strong>
+    <span class="stat-card__hint">Record checkout</span>
   </a>
 </section>
 
 <div class="dash-grid">
-  <section class="panel" aria-labelledby="movement-heading">
+  <section class="panel" aria-labelledby="payments-heading">
     <header class="panel__header">
-      <h2 id="movement-heading">Stock movement</h2>
-      <div class="segmented" role="group" aria-label="Period" id="period">
-        <button type="button" data-days="1" aria-pressed="false">Today</button>
-        <button type="button" data-days="7" aria-pressed="true">7 days</button>
-        <button type="button" data-days="30" aria-pressed="false">30 days</button>
-      </div>
+      <h2 id="payments-heading">Payment breakdown</h2>
     </header>
-    <div class="movement">
-      <div class="movement__item movement__item--in">
-        <span class="movement__label">{{ icon("arrow-in", 18) }} Stock in</span>
-        <strong class="movement__value" data-movement="in-units">–</strong>
-        <span class="movement__meta" data-movement="in-count"></span>
-      </div>
-      <div class="movement__item movement__item--out">
-        <span class="movement__label">{{ icon("arrow-out", 18) }} Stock out</span>
-        <strong class="movement__value" data-movement="out-units">–</strong>
-        <span class="movement__meta" data-movement="out-count"></span>
-      </div>
-    </div>
-    <p class="panel__note" data-movement="adjustments"></p>
+    {% if payment_breakdown %}
+      <ul class="list">
+        {% for row in payment_breakdown %}
+          <li class="list__item">
+            <div>
+              <strong>{{ row.payment_method }}</strong>
+              <span class="list__meta">{{ row.tx_count }} tx</span>
+            </div>
+            <strong>{{ "%.2f"|format(row.amount or 0) }}</strong>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">No payments recorded for this date.</p>
+    {% endif %}
   </section>
 
   <section class="panel" aria-labelledby="attention-heading">
     <header class="panel__header">
       <h2 id="attention-heading">Needs restocking</h2>
-      <a class="link" href="{{ url_for('products') }}">View products</a>
+      <a class="link" href="{{ url_for('list_products') }}">View products</a>
     </header>
-    <ul class="list" id="attention-list"></ul>
+    {% if low_stock %}
+      <ul class="list" id="attention-list">
+        {% for item in low_stock %}
+          <li class="list__item">
+            <div>
+              <strong>{{ item.name }}</strong>
+              {% if item.sku %}<span class="list__meta">({{ item.sku }})</span>{% endif %}
+            </div>
+            <span class="badge {% if item.current_stock == 0 %}badge--danger{% else %}badge--warning{% endif %}">
+              {{ item.current_stock }} / {{ item.reorder_level }} min
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">All active products are above reorder level.</p>
+    {% endif %}
   </section>
 
   <section class="panel panel--wide" aria-labelledby="activity-heading">
     <header class="panel__header">
-      <h2 id="activity-heading">Recent activity</h2>
-      <a class="link" href="{{ url_for('inventory') }}">View all</a>
+      <h2 id="activity-heading">Sold items</h2>
+      <a class="link" href="{{ url_for('stock_history') }}">Stock history</a>
     </header>
-    <ul class="list" id="activity-list"></ul>
+    {% if daily_sales %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Receipt</th>
+              <th>Product</th>
+              <th>Qty</th>
+              <th>Unit price</th>
+              <th>Line total</th>
+              <th>Payment</th>
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sale in daily_sales %}
+              <tr>
+                <td>{{ sale.receipt_number }}</td>
+                <td>{{ sale.product_name }}{% if sale.sku %} ({{ sale.sku }}){% endif %}</td>
+                <td>{{ sale.quantity }}</td>
+                <td>{{ "%.2f"|format(sale.unit_price or 0) }}</td>
+                <td>{{ "%.2f"|format(sale.line_total or 0) }}</td>
+                <td>{{ sale.payment_method }}{% if sale.tx_ref %} · {{ sale.tx_ref }}{% endif %}</td>
+                <td>{{ sale.sold_at.strftime('%H:%M') if sale.sold_at else '' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="panel__note">No sales recorded for {{ report_date.isoformat() }}.</p>
+    {% endif %}
   </section>
 </div>
-{% endblock %}
-
-{% block page_scripts %}
-<script src="{{ url_for('static', filename='js/pages/dashboard.js') }}" defer></script>
 {% endblock %}
