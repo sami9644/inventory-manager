@@ -170,7 +170,7 @@
   </form>
 </dialog>
 
-{# ---------- Stock in / out / adjustment ---------- #}
+{# ---------- Stock in / out / count ---------- #}
 <dialog class="modal" id="stock-dialog" aria-labelledby="stock-dialog-title">
   <form method="post" action="{{ url_for('stock_move') }}" id="stock-form">
     <input type="hidden" name="product_id" id="sf-product-id">
@@ -186,13 +186,13 @@
         <legend>What happened?</legend>
         <label class="choice"><input type="radio" name="movement_type" value="STOCK_IN" checked><span>Stock in</span></label>
         <label class="choice"><input type="radio" name="movement_type" value="STOCK_OUT"><span>Stock out</span></label>
-        <label class="choice"><input type="radio" name="movement_type" value="ADJUSTMENT"><span>Adjustment</span></label>
+        <label class="choice"><input type="radio" name="movement_type" value="ADJUSTMENT"><span>Stock count</span></label>
       </fieldset>
       <p class="field__hint" id="sf-type-hint"></p>
 
       <div class="field">
-        <label for="sf-quantity">Quantity</label>
-        <input id="sf-quantity" name="quantity" type="number" min="1" step="1" inputmode="numeric" required aria-describedby="sf-quantity-error">
+        <label for="sf-quantity" id="sf-quantity-label">Quantity</label>
+        <input id="sf-quantity" name="quantity" type="number" min="0" step="1" inputmode="numeric" required aria-describedby="sf-quantity-error">
         <p class="field__error" id="sf-quantity-error"></p>
       </div>
 

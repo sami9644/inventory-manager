@@ -50,7 +50,16 @@
           <option value="">All types</option>
           <option value="STOCK_IN">Stock in</option>
           <option value="STOCK_OUT">Stock out</option>
-          <option value="ADJUSTMENT">Adjustment</option>
+          <option value="ADJUSTMENT">Stock count</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="person-filter">By</label>
+        <select id="person-filter">
+          <option value="">Everyone</option>
+          {% for name in movements | map(attribute="done_by") | unique | sort %}
+            <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="field">
@@ -78,6 +87,7 @@
             <th scope="col" class="num">Stock</th>
             <th scope="col">Reason</th>
             <th scope="col">Reference</th>
+            <th scope="col">By</th>
           </tr>
         </thead>
         <tbody>
@@ -91,7 +101,9 @@
                 data-before="{{ m.stock_before }}"
                 data-after="{{ m.stock_after }}"
                 data-reason="{{ m.reason or '' }}"
-                data-reference="{{ m.reference_code or '' }}">
+                data-reference="{{ m.reference_code or '' }}"
+                data-person="{{ m.done_by }}"
+                data-source="{{ m.source }}">
               <td data-label="Date" class="nowrap">
                 <time datetime="{{ m.created_at.isoformat() }}" data-local-time>{{ m.created_at.strftime('%b %d, %Y %H:%M') }}</time>
               </td>
@@ -102,7 +114,7 @@
               <td data-label="Type">
                 {% if m.movement_type == "STOCK_IN" %}<span class="badge badge--success">Stock in</span>
                 {% elif m.movement_type == "STOCK_OUT" %}<span class="badge badge--info">Stock out</span>
-                {% else %}<span class="badge badge--warning">Adjustment</span>{% endif %}
+                {% else %}<span class="badge badge--warning">Stock count</span>{% endif %}
               </td>
               <td class="num" data-label="Change">
                 {% if m.quantity_delta > 0 %}<span class="delta--in">+{{ m.quantity_delta }}</span>
@@ -111,6 +123,9 @@
               <td class="num" data-label="Stock">{{ m.stock_before }} → <strong>{{ m.stock_after }}</strong></td>
               <td data-label="Reason">{{ m.reason or "—" }}</td>
               <td data-label="Reference" class="nowrap">{{ m.reference_code or "—" }}</td>
+              <td data-label="By" class="nowrap">
+                <span>{{ m.done_by }}{% if m.source == "telegram" %} <span class="badge badge--info">Telegram</span>{% endif %}</span>
+              </td>
             </tr>
           {% endfor %}
         </tbody>

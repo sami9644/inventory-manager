@@ -155,42 +155,63 @@
 
   document.querySelectorAll("[data-open-add]").forEach((b) => b.addEventListener("click", () => openProductDialog()));
 
-  // ---------- Stock in / out / adjustment ----------
+  // ---------- Stock in / out / count ----------
   const stockDialog = $("#stock-dialog");
   const stockForm = $("#stock-form");
   const sfQuantity = $("#sf-quantity");
   const sfSubmit = $("#sf-submit");
   let stockRow = null;
 
-  // Note: in app.py, ADJUSTMENT currently always reduces stock (same as stock out).
+  // Same rules as inventory.move_stock() on the server (and the Telegram bot).
   const MOVEMENTS = {
-    STOCK_IN: { sign: 1, button: "Record stock in", hint: "Items received, e.g. a supplier delivery." },
-    STOCK_OUT: { sign: -1, button: "Record stock out", hint: "Items taken out of stock. Record customer sales on the New sale page instead." },
-    ADJUSTMENT: { sign: -1, button: "Record adjustment", hint: "Remove damaged, expired or missing items." },
+    STOCK_IN: {
+      label: "Quantity received", button: "Record stock in",
+      hint: "Items received, e.g. a supplier delivery.",
+      after: (now, qty) => now + qty,
+    },
+    STOCK_OUT: {
+      label: "Quantity going out", button: "Record stock out",
+      hint: "Damaged, expired or used items. Record customer sales on the New sale page instead.",
+      after: (now, qty) => now - qty,
+    },
+    ADJUSTMENT: {
+      label: "Quantity counted on the shelf", button: "Save count",
+      hint: "Enter how many you counted. The stock is corrected to this number.",
+      after: (now, qty) => qty,
+    },
   };
 
   wireCloseButtons(stockDialog);
 
-  function currentMovement() {
-    return MOVEMENTS[stockForm.elements.movement_type.value];
+  function currentType() {
+    return stockForm.elements.movement_type.value;
   }
 
   function updateStockPreview() {
-    const movement = currentMovement();
+    const movement = MOVEMENTS[currentType()];
     const now = Number(stockRow.dataset.stock);
     const qty = readNumber(sfQuantity);
+    const valid = qty !== null && Number.isInteger(qty) && qty >= (currentType() === "ADJUSTMENT" ? 0 : 1);
     $("#sf-type-hint").textContent = movement.hint;
+    $("#sf-quantity-label").textContent = movement.label;
     sfSubmit.textContent = movement.button;
     $("#sf-now").textContent = now;
-    $("#sf-after").textContent = qty && qty > 0 ? now + movement.sign * qty : now;
+    $("#sf-after").textContent = valid ? movement.after(now, qty) : now;
   }
 
   function validateStockForm() {
     const qty = readNumber(sfQuantity);
     const now = Number(stockRow.dataset.stock);
+    const type = currentType();
     let message = "";
-    if (qty === null || !Number.isInteger(qty) || qty < 1) message = "Enter a whole number, 1 or more.";
-    else if (currentMovement().sign < 0 && qty > now) message = now === 0 ? "This product is out of stock." : `Only ${now} in stock.`;
+    if (type === "ADJUSTMENT") {
+      if (qty === null || !Number.isInteger(qty) || qty < 0) message = "Enter the number you counted (0 or more).";
+      else if (qty === now) message = `That matches the current stock (${now}), so nothing needs to change.`;
+    } else if (qty === null || !Number.isInteger(qty) || qty < 1) {
+      message = "Enter a whole number, 1 or more.";
+    } else if (type === "STOCK_OUT" && qty > now) {
+      message = now === 0 ? "This product is out of stock." : `Only ${now} in stock.`;
+    }
     return setError(sfQuantity, message);
   }
 

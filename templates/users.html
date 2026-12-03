@@ -1,0 +1,182 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{# Rendered by list_users() in app.py with: staff (each with invite_link), show_invite (id), bot_username.
+   Forms post to add_user, edit_user, set_user_status, reset_user_link. #}
+
+{% block title %}Users · Inventory Manager{% endblock %}
+{% block page_title %}Users{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/users.css') }}">
+{% endblock %}
+
+{% block page_actions %}
+<button type="button" class="btn btn--primary btn--sm" data-open-add>{{ icon("plus", 18) }}Add user</button>
+{% endblock %}
+
+{% block content %}
+<p class="page-intro">
+  Staff use the <strong>Telegram bot</strong> to check stock, receive goods, take stock out, count stock and record sales.
+  Everything they do appears here on the website straight away.
+</p>
+
+{% if not telegram_ready %}
+  <div class="notice" role="note">
+    <strong>The Telegram bot isn't connected yet.</strong>
+    You can add users now, but invite links will only work after the bot is set up:
+    create a bot with <strong>@BotFather</strong> in Telegram, add <code>TELEGRAM_BOT_TOKEN</code> and
+    <code>TELEGRAM_BOT_USERNAME</code> to the <code>.env</code> file, then run <code>python bot.py</code>.
+  </div>
+{% endif %}
+
+<section class="panel panel--table" aria-label="Users">
+  {% if staff %}
+    <div class="table-wrap">
+      <table class="table table--stack" data-show-invite="{{ show_invite or '' }}">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Telegram</th>
+            <th scope="col">Low-stock alerts</th>
+            <th scope="col">Last stock activity</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in staff %}
+            <tr data-user
+                data-id="{{ s.id }}"
+                data-name="{{ s.full_name }}"
+                data-phone="{{ s.phone or '' }}"
+                data-alerts="{{ '1' if s.low_stock_alerts else '0' }}"
+                data-invite-code="{{ s.invite_code or '' }}"
+                data-invite-link="{{ s.invite_link or '' }}"
+                data-edit-url="{{ url_for('edit_user', staff_id=s.id) }}"
+                class="{{ '' if s.is_active else 'is-inactive' }}">
+              <td class="table__cell--main">
+                <span class="table__title">{{ s.full_name }}</span>
+                <span class="table__sub">{{ s.phone or "No phone" }}</span>
+              </td>
+              <td data-label="Telegram">
+                {% if s.telegram_user_id %}
+                  <span><span class="badge badge--success">Connected</span>
+                  {% if s.telegram_username %}<span class="muted">@{{ s.telegram_username }}</span>{% endif %}</span>
+                {% elif s.invite_code %}
+                  <span class="badge badge--warning">Invite not used yet</span>
+                {% else %}
+                  <span class="badge badge--neutral">Not connected</span>
+                {% endif %}
+              </td>
+              <td data-label="Low-stock alerts">{{ "Yes" if s.low_stock_alerts else "No" }}</td>
+              <td data-label="Last stock activity" class="nowrap">
+                {% if s.last_activity %}<time datetime="{{ s.last_activity.isoformat() }}">{{ s.last_activity.strftime('%b %d, %H:%M') }}</time>{% else %}—{% endif %}
+              </td>
+              <td data-label="Status">
+                {% if s.is_active %}<span class="badge badge--success">Active</span>
+                {% else %}<span class="badge badge--neutral">Deactivated</span>{% endif %}
+              </td>
+              <td>
+                <div class="table__actions">
+                  {% if s.invite_code and s.is_active %}
+                    <button type="button" class="btn btn--ghost btn--sm" data-action="invite">Invite link</button>
+                  {% endif %}
+                  <button type="button" class="btn btn--ghost btn--sm" data-action="edit">Edit</button>
+                  {% if s.telegram_user_id %}
+                    <form method="post" action="{{ url_for('reset_user_link', staff_id=s.id) }}" data-confirm-reset>
+                      <button type="submit" class="btn btn--ghost btn--sm">New link</button>
+                    </form>
+                  {% endif %}
+                  <form method="post" action="{{ url_for('set_user_status', staff_id=s.id) }}" {{ "data-confirm-deactivate" if s.is_active }}>
+                    <input type="hidden" name="active" value="{{ '0' if s.is_active else '1' }}">
+                    {% if s.is_active %}
+                      <button type="submit" class="btn btn--ghost btn--danger-text btn--sm">Deactivate</button>
+                    {% else %}
+                      <button type="submit" class="btn btn--ghost btn--sm">Activate</button>
+                    {% endif %}
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <strong>No users yet</strong>
+      <p>Add the people who will use the Telegram bot. Each person gets their own invite link.</p>
+      <button type="button" class="btn btn--primary btn--sm" data-open-add>{{ icon("plus", 18) }}Add user</button>
+    </div>
+  {% endif %}
+</section>
+
+{# ---------- Add / edit user ---------- #}
+<dialog class="modal" id="user-dialog" aria-labelledby="user-dialog-title">
+  <form method="post" action="{{ url_for('add_user') }}" id="user-form" data-add-url="{{ url_for('add_user') }}">
+    <div class="modal__header">
+      <h2 id="user-dialog-title">Add user</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>
+    </div>
+    <div class="modal__body">
+      <div class="field">
+        <label for="uf-name">Full name</label>
+        <input id="uf-name" name="full_name" type="text" maxlength="120" required aria-describedby="uf-name-error">
+        <p class="field__error" id="uf-name-error"></p>
+      </div>
+      <div class="field">
+        <label for="uf-phone">Phone <span class="optional">(optional)</span></label>
+        <input id="uf-phone" name="phone" type="tel" maxlength="32" autocomplete="off">
+      </div>
+      <label class="checkbox">
+        <input type="checkbox" name="low_stock_alerts" id="uf-alerts">
+        <span>
+          <strong>Send low-stock alerts</strong>
+          <span class="field__hint">Get a Telegram message when a product reaches its reorder level.</span>
+        </span>
+      </label>
+    </div>
+    <div class="modal__footer">
+      <button type="button" class="btn btn--secondary" data-close>Cancel</button>
+      <button type="submit" class="btn btn--primary" id="uf-submit">Add user</button>
+    </div>
+  </form>
+</dialog>
+
+{# ---------- Invite link ---------- #}
+<dialog class="modal" id="invite-dialog" aria-labelledby="invite-dialog-title">
+  <div class="modal__header">
+    <h2 id="invite-dialog-title">Telegram invite</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>
+  </div>
+  <div class="modal__body">
+    <p>Send this to <strong id="invite-name"></strong> so they can start using the bot.</p>
+
+    <div class="invite-box" id="invite-with-link">
+      <input class="input" id="invite-link" type="text" readonly aria-label="Invite link">
+      <button type="button" class="btn btn--primary btn--sm" id="copy-invite">Copy</button>
+    </div>
+    <div id="invite-without-link" hidden>
+      <p class="field__hint">The bot's username isn't set, so there's no link yet. They can open the bot in Telegram and send:</p>
+      <div class="invite-box">
+        <input class="input" id="invite-command" type="text" readonly aria-label="Start command">
+        <button type="button" class="btn btn--primary btn--sm" id="copy-command">Copy</button>
+      </div>
+    </div>
+
+    <ol class="steps">
+      <li>Send the link by SMS, WhatsApp or Telegram.</li>
+      <li>They open it on their phone and tap <strong>Start</strong> in Telegram.</li>
+      <li>Their status here changes to <strong>Connected</strong>. The link then stops working, so nobody else can use it.</li>
+    </ol>
+  </div>
+  <div class="modal__footer">
+    <button type="button" class="btn btn--secondary" data-close>Done</button>
+  </div>
+</dialog>
+{% endblock %}
+
+{% block page_scripts %}
+<script src="{{ url_for('static', filename='js/pages/users.js') }}" defer></script>
+{% endblock %}

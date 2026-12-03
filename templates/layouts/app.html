@@ -14,9 +14,11 @@
 {% block body %}
 {% set nav_items = [
   ("dashboard", "Dashboard", "home"),
+  ("create_sale", "New sale", "cart"),
   ("list_products", "Products", "box"),
   ("stock_history", "Stock history", "swap"),
-  ("create_sale", "New sale", "chart"),
+  ("reports", "Reports", "chart"),
+  ("list_users", "Users", "users"),
 ] %}
 <div class="app" data-login-url="{{ url_for('login') }}">
   <aside class="sidebar" id="sidebar" aria-label="Main navigation">
