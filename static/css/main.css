@@ -1,7 +1,8 @@
 /* =========================================================
    Inventory Manager — shared styles (loaded on every page)
    Sections: tokens · base · forms · buttons · flash ·
-             cards & panels · lists & badges
+             cards & panels · lists & badges · page header & toolbar ·
+             tables · dialogs · choice buttons · helpers
 
    Other stylesheets:
      layout.css       sidebar + top bar (signed-in pages)
@@ -93,7 +94,10 @@ h3 {
   font-weight: 600;
 }
 
-.field input {
+.field input,
+.field select,
+.field textarea,
+.input {
   width: 100%;
   padding: 0.7rem 0.85rem;
   font: inherit;
@@ -104,14 +108,48 @@ h3 {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.field input:focus {
+.field textarea {
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.input:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px var(--color-focus);
 }
 
-.field input[aria-invalid="true"] {
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"],
+.input[aria-invalid="true"] {
   border-color: var(--color-danger);
+}
+
+.field__hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+.field label .optional {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+/* Two fields side by side, stacking on narrow screens */
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 520px) {
+  .form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .field__error {
@@ -164,6 +202,7 @@ h3 {
   font-weight: 600;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 0.15s, box-shadow 0.15s;
 }
@@ -174,8 +213,8 @@ h3 {
 }
 
 .btn:disabled {
-  opacity: 0.7;
-  cursor: progress;
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn--primary {
@@ -187,8 +226,54 @@ h3 {
   background: var(--color-primary-hover);
 }
 
+.btn--secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
+.btn--secondary:hover:not(:disabled) {
+  background: var(--color-bg);
+}
+
+.btn--danger {
+  color: #fff;
+  background: var(--color-danger);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: #a51f1f;
+}
+
+/* Text-only button, e.g. table row actions */
+.btn--ghost {
+  color: var(--color-primary);
+  background: transparent;
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+}
+
+.btn--ghost.btn--danger-text {
+  color: var(--color-danger);
+}
+
+.btn--ghost.btn--danger-text:hover:not(:disabled) {
+  background: var(--color-danger-bg);
+}
+
+.btn--sm {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.88rem;
+}
+
 .btn--block {
   width: 100%;
+}
+
+.btn .icon {
+  margin-right: 0.4rem;
 }
 
 /* ---------- Flash messages ---------- */
@@ -431,3 +516,430 @@ h3 {
 .badge--danger  { color: var(--color-danger);  background: var(--color-danger-bg); }
 .badge--neutral { color: var(--color-muted);   background: var(--color-bg); }
 
+
+/* ---------- Page header & toolbar ---------- */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+
+/* Date picker form (dashboard) */
+.date-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.date-filter label {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.date-filter input,
+.date-filter button {
+  padding: 0.45rem 0.75rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.date-filter button {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.date-filter button:hover {
+  background: var(--color-bg);
+}
+
+.date-filter input:focus,
+.date-filter button:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-focus);
+}
+
+/* Search + filters above a table */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.toolbar .field {
+  gap: 0.25rem;
+}
+
+.toolbar .field label {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.toolbar .field input,
+.toolbar .field select {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.92rem;
+}
+
+.toolbar__search {
+  flex: 1 1 240px;
+}
+
+.toolbar__end {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
+.result-count {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+/* ---------- Tables ---------- */
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.table th,
+.table td {
+  padding: 0.7rem 0.75rem;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.table th {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  white-space: nowrap;
+  background: var(--color-bg);
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 1rem;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 1rem;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody tr:hover {
+  background: rgba(15, 118, 110, 0.03);
+}
+
+.table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.table__title {
+  display: block;
+  font-weight: 600;
+}
+
+.table__sub {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.table__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+/* A panel that holds a table edge to edge */
+.panel--table {
+  padding: 0;
+  overflow: hidden;
+}
+
+.panel--table .toolbar {
+  margin: 0;
+  padding: 1rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.empty-state {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.empty-state strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 1.05rem;
+  color: var(--color-text);
+}
+
+/* On phones, each table row becomes a card. Cells need data-label="…". */
+@media (max-width: 720px) {
+  .table--stack thead {
+    display: none;
+  }
+
+  .table--stack,
+  .table--stack tbody,
+  .table--stack tr,
+  .table--stack td {
+    display: block;
+    width: 100%;
+  }
+
+  .table--stack tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .table--stack tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .table--stack td,
+  .table--stack td:first-child,
+  .table--stack td:last-child {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.3rem 0;
+    text-align: right;
+    border: 0;
+  }
+
+  .table--stack td::before {
+    content: attr(data-label);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--color-muted);
+    text-align: left;
+  }
+
+  .table--stack td[data-label=""]::before,
+  .table--stack td:not([data-label])::before {
+    content: none;
+  }
+
+  .table--stack td.table__cell--main {
+    display: block;
+    padding-bottom: 0.4rem;
+    text-align: left;
+  }
+
+  .table--stack .table__actions {
+    justify-content: flex-start;
+    margin-top: 0.4rem;
+  }
+}
+
+/* ---------- Dialogs (native <dialog>) ---------- */
+.modal {
+  width: min(560px, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 50px rgba(8, 28, 26, 0.3);
+}
+
+.modal::backdrop {
+  background: rgba(8, 28, 26, 0.5);
+}
+
+.modal--sm {
+  width: min(420px, calc(100vw - 2rem));
+}
+
+.modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.modal__header h2 {
+  font-size: 1.1rem;
+}
+
+.modal__body {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+}
+
+.modal__body p {
+  margin: 0;
+}
+
+.modal__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 1rem 1.25rem;
+  background: var(--color-bg);
+  border-top: 1px solid var(--color-border);
+}
+
+/* ---------- Choice buttons (radio group styled as segments) ---------- */
+.choice-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-group legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.choice {
+  position: relative;
+}
+
+.choice input {
+  position: absolute;
+  opacity: 0;
+}
+
+.choice span {
+  display: block;
+  padding: 0.6rem 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.choice input:checked + span {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+}
+
+.choice input:focus-visible + span {
+  box-shadow: 0 0 0 3px var(--color-focus);
+}
+
+/* Shows the result of an action before it is confirmed, e.g. "24 → 36" */
+.preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.92rem;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+}
+
+.preview-box strong {
+  font-size: 1.05rem;
+}
+
+/* ---------- Small helpers ---------- */
+.delta--in  { color: var(--color-success); font-weight: 600; }
+.delta--out { color: var(--color-danger);  font-weight: 600; }
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Simple list rows used by the dashboard template */
+.list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.list__item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.list__item:last-child {
+  padding-bottom: 0;
+}
+
+.list__meta {
+  margin-left: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+/* Label / value rows inside a confirmation pop-up */
+.confirm-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 0.92rem;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+}
+
+.confirm-details dt {
+  color: var(--color-muted);
+}
+
+.confirm-details dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}

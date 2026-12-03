@@ -1,0 +1,225 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{# Rendered by list_products() in app.py with: products (active products, newest first).
+   Forms post to: add_product, edit_product, delete_product, stock_move. #}
+
+{% block title %}Products · Inventory Manager{% endblock %}
+{% block page_title %}Products{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/products.css') }}">
+{% endblock %}
+
+{% block page_actions %}
+<button type="button" class="btn btn--primary btn--sm" data-open-add>{{ icon("plus", 18) }}Add product</button>
+{% endblock %}
+
+{% block content %}
+{% set counts = namespace(low=0, out=0) %}
+{% for p in products %}
+  {% if p.current_stock <= 0 %}{% set counts.out = counts.out + 1 %}
+  {% elif p.current_stock <= p.reorder_level %}{% set counts.low = counts.low + 1 %}{% endif %}
+{% endfor %}
+
+<section class="panel panel--table" aria-label="Product list">
+  {% if products %}
+    <div class="toolbar">
+      <div class="field toolbar__search">
+        <label for="product-search">Search</label>
+        <input id="product-search" type="search" placeholder="Product name or SKU" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="stock-filter">Stock level</label>
+        <select id="stock-filter">
+          <option value="">All products ({{ products | length }})</option>
+          <option value="low">Low stock ({{ counts.low }})</option>
+          <option value="out">Out of stock ({{ counts.out }})</option>
+        </select>
+      </div>
+      <div class="toolbar__end">
+        <span class="result-count" id="result-count" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table table--stack">
+        <thead>
+          <tr>
+            <th scope="col">Product</th>
+            <th scope="col" class="num">Selling price</th>
+            <th scope="col" class="num">Cost price</th>
+            <th scope="col" class="num">In stock</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in products %}
+            {% set status = "out" if p.current_stock <= 0 else ("low" if p.current_stock <= p.reorder_level else "ok") %}
+            <tr data-product
+                data-id="{{ p.id }}"
+                data-name="{{ p.name }}"
+                data-sku="{{ p.sku }}"
+                data-description="{{ p.description or '' }}"
+                data-unit-price="{{ '%.2f' | format(p.unit_price or 0) }}"
+                data-cost-price="{{ '%.2f' | format(p.cost_price or 0) }}"
+                data-stock="{{ p.current_stock }}"
+                data-reorder-level="{{ p.reorder_level }}"
+                data-status="{{ status }}"
+                data-edit-url="{{ url_for('edit_product', product_id=p.id) }}">
+              <td class="table__cell--main">
+                <span class="table__title">{{ p.name }}</span>
+                <span class="table__sub">{{ p.sku }}{% if p.description %} · {{ p.description | truncate(70) }}{% endif %}</span>
+              </td>
+              <td class="num" data-label="Selling price">{{ '%.2f' | format(p.unit_price or 0) }}</td>
+              <td class="num" data-label="Cost price">{{ '%.2f' | format(p.cost_price or 0) }}</td>
+              <td class="num" data-label="In stock">
+                <span><strong>{{ p.current_stock }}</strong> <span class="muted">/ min {{ p.reorder_level }}</span></span>
+              </td>
+              <td data-label="Status">
+                {% if status == "out" %}<span class="badge badge--danger">Out of stock</span>
+                {% elif status == "low" %}<span class="badge badge--warning">Low stock</span>
+                {% else %}<span class="badge badge--success">In stock</span>{% endif %}
+              </td>
+              <td>
+                <div class="table__actions">
+                  <button type="button" class="btn btn--ghost btn--sm" data-action="stock">Stock</button>
+                  <button type="button" class="btn btn--ghost btn--sm" data-action="edit">Edit</button>
+                  <form method="post" action="{{ url_for('delete_product', product_id=p.id) }}" data-delete-form>
+                    <button type="submit" class="btn btn--ghost btn--danger-text btn--sm">Remove</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="empty-state" id="no-results" hidden>No products match your search.</p>
+  {% else %}
+    <div class="empty-state">
+      <strong>No products yet</strong>
+      <p>Add your first product to start tracking stock.</p>
+      <button type="button" class="btn btn--primary btn--sm" data-open-add>{{ icon("plus", 18) }}Add product</button>
+    </div>
+  {% endif %}
+</section>
+
+{# ---------- Add / edit product ---------- #}
+<dialog class="modal" id="product-dialog" aria-labelledby="product-dialog-title">
+  <form method="post" action="{{ url_for('add_product') }}" id="product-form" data-add-url="{{ url_for('add_product') }}">
+    <div class="modal__header">
+      <h2 id="product-dialog-title">Add product</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>
+    </div>
+    <div class="modal__body">
+      <div class="form-row">
+        <div class="field">
+          <label for="pf-name">Product name</label>
+          <input id="pf-name" name="name" type="text" maxlength="160" required aria-describedby="pf-name-error">
+          <p class="field__error" id="pf-name-error"></p>
+        </div>
+        <div class="field">
+          <label for="pf-sku">SKU</label>
+          <input id="pf-sku" name="sku" type="text" maxlength="64" required autocapitalize="characters" spellcheck="false" aria-describedby="pf-sku-hint pf-sku-error">
+          <p class="field__hint" id="pf-sku-hint">Unique product code, e.g. BEV-001</p>
+          <p class="field__error" id="pf-sku-error"></p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="pf-description">Description <span class="optional">(optional)</span></label>
+        <textarea id="pf-description" name="description" rows="2"></textarea>
+      </div>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="pf-unit-price">Selling price</label>
+          <input id="pf-unit-price" name="unit_price" type="number" min="0" step="0.01" inputmode="decimal" required aria-describedby="pf-unit-price-error">
+          <p class="field__error" id="pf-unit-price-error"></p>
+        </div>
+        <div class="field">
+          <label for="pf-cost-price">Cost price</label>
+          <input id="pf-cost-price" name="cost_price" type="number" min="0" step="0.01" inputmode="decimal" value="0" required aria-describedby="pf-cost-price-error">
+          <p class="field__error" id="pf-cost-price-error"></p>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="field" data-add-only>
+          <label for="pf-stock">Opening stock</label>
+          <input id="pf-stock" name="current_stock" type="number" min="0" step="1" inputmode="numeric" value="0" required aria-describedby="pf-stock-hint pf-stock-error">
+          <p class="field__hint" id="pf-stock-hint">Quantity you have now. Recorded as a stock-in.</p>
+          <p class="field__error" id="pf-stock-error"></p>
+        </div>
+        <div class="field">
+          <label for="pf-reorder">Reorder level</label>
+          <input id="pf-reorder" name="reorder_level" type="number" min="0" step="1" inputmode="numeric" value="5" required aria-describedby="pf-reorder-hint pf-reorder-error">
+          <p class="field__hint" id="pf-reorder-hint">Shown as low stock at or below this number.</p>
+          <p class="field__error" id="pf-reorder-error"></p>
+        </div>
+      </div>
+
+      <p class="field__hint" data-edit-only hidden>To change the quantity in stock, close this and use the <strong>Stock</strong> button.</p>
+    </div>
+    <div class="modal__footer">
+      <button type="button" class="btn btn--secondary" data-close>Cancel</button>
+      <button type="submit" class="btn btn--primary" id="pf-submit">Add product</button>
+    </div>
+  </form>
+</dialog>
+
+{# ---------- Stock in / out / adjustment ---------- #}
+<dialog class="modal" id="stock-dialog" aria-labelledby="stock-dialog-title">
+  <form method="post" action="{{ url_for('stock_move') }}" id="stock-form">
+    <input type="hidden" name="product_id" id="sf-product-id">
+    <div class="modal__header">
+      <div>
+        <h2 id="stock-dialog-title">Update stock</h2>
+        <span class="table__sub" id="sf-product-name"></span>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>
+    </div>
+    <div class="modal__body">
+      <fieldset class="choice-group">
+        <legend>What happened?</legend>
+        <label class="choice"><input type="radio" name="movement_type" value="STOCK_IN" checked><span>Stock in</span></label>
+        <label class="choice"><input type="radio" name="movement_type" value="STOCK_OUT"><span>Stock out</span></label>
+        <label class="choice"><input type="radio" name="movement_type" value="ADJUSTMENT"><span>Adjustment</span></label>
+      </fieldset>
+      <p class="field__hint" id="sf-type-hint"></p>
+
+      <div class="field">
+        <label for="sf-quantity">Quantity</label>
+        <input id="sf-quantity" name="quantity" type="number" min="1" step="1" inputmode="numeric" required aria-describedby="sf-quantity-error">
+        <p class="field__error" id="sf-quantity-error"></p>
+      </div>
+
+      <div class="form-row">
+        <div class="field">
+          <label for="sf-reason">Reason <span class="optional">(optional)</span></label>
+          <input id="sf-reason" name="reason" type="text" maxlength="255" placeholder="e.g. Supplier delivery">
+        </div>
+        <div class="field">
+          <label for="sf-reference">Reference <span class="optional">(optional)</span></label>
+          <input id="sf-reference" name="reference_code" type="text" maxlength="100" placeholder="e.g. PO-1042">
+        </div>
+      </div>
+
+      <div class="preview-box" aria-live="polite">
+        <span>In stock now <strong id="sf-now">0</strong></span>
+        <span>After this <strong id="sf-after">0</strong></span>
+      </div>
+    </div>
+    <div class="modal__footer">
+      <button type="button" class="btn btn--secondary" data-close>Cancel</button>
+      <button type="submit" class="btn btn--primary" id="sf-submit">Record stock in</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block page_scripts %}
+<script src="{{ url_for('static', filename='js/pages/products.js') }}" defer></script>
+{% endblock %}

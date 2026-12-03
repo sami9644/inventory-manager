@@ -5,8 +5,9 @@
   const shell = document.querySelector(".app");
   if (!shell) return;
 
-  // Mock sign-in check. With the real backend, Flask's @login_required does this instead.
-  const user = Api.getCurrentUser();
+  // Mock sign-in check. With the real backend, Flask's @login_required does this
+  // and the template fills in the user's name, so the mock session is ignored.
+  const user = Api.isMock ? Api.getCurrentUser() : null;
   if (Api.isMock && !user) {
     window.location.replace(shell.dataset.loginUrl);
     return;

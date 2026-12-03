@@ -1,0 +1,129 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{# Rendered by create_sale() (GET) in app.py with: products (active, in stock, A–Z).
+   The form posts to create_sale with product_id[] + quantity[] (one pair per product;
+   the backend ignores quantities of 0), payment_method, tx_ref and receipt_number. #}
+
+{% block title %}New sale · Inventory Manager{% endblock %}
+{% block page_title %}New sale{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/new-sale.css') }}">
+{% endblock %}
+
+{% block content %}
+{% if products %}
+<form method="post" action="{{ url_for('create_sale') }}" id="sale-form" class="sale-layout">
+  <section class="panel panel--table" aria-label="Choose products">
+    <div class="toolbar">
+      <div class="field toolbar__search">
+        <label for="sale-search">Find a product</label>
+        <input id="sale-search" type="search" placeholder="Product name or SKU" autocomplete="off">
+      </div>
+      <div class="toolbar__end">
+        <span class="result-count" id="result-count" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table table--stack sale-table">
+        <thead>
+          <tr>
+            <th scope="col">Product</th>
+            <th scope="col" class="num">Price</th>
+            <th scope="col" class="num">Available</th>
+            <th scope="col" class="num">Quantity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in products %}
+            <tr data-sale-row
+                data-name="{{ p.name }}"
+                data-sku="{{ p.sku }}"
+                data-price="{{ '%.2f' | format(p.unit_price or 0) }}"
+                data-stock="{{ p.current_stock }}">
+              <td class="table__cell--main">
+                <span class="table__title">{{ p.name }}</span>
+                <span class="table__sub">{{ p.sku }}</span>
+              </td>
+              <td class="num" data-label="Price">{{ '%.2f' | format(p.unit_price or 0) }}</td>
+              <td class="num" data-label="Available">
+                <span>{{ p.current_stock }}{% if p.current_stock <= p.reorder_level %} <span class="badge badge--warning">Low</span>{% endif %}</span>
+              </td>
+              <td class="num" data-label="Quantity">
+                <input type="hidden" name="product_id[]" value="{{ p.id }}">
+                <div class="qty">
+                  <button type="button" class="qty__btn" data-step="-1" aria-label="Remove one {{ p.name }}">{{ icon("minus", 16) }}</button>
+                  <input class="qty__input" type="number" name="quantity[]" value="0" min="0" max="{{ p.current_stock }}" step="1"
+                         inputmode="numeric" required aria-label="Quantity of {{ p.name }}">
+                  <button type="button" class="qty__btn" data-step="1" aria-label="Add one {{ p.name }}">{{ icon("plus", 16) }}</button>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="empty-state" id="no-results" hidden>No products match your search.</p>
+  </section>
+
+  <aside class="panel sale-summary" aria-labelledby="summary-heading">
+    <h2 id="summary-heading">{{ icon("cart", 18) }} Order summary</h2>
+
+    <ul class="cart" id="cart" aria-live="polite"></ul>
+    <p class="cart-empty" id="cart-empty">No items yet. Set a quantity to add a product.</p>
+
+    <div class="sale-total">
+      <span>Total <span class="muted" id="item-count"></span></span>
+      <strong id="sale-total">0.00</strong>
+    </div>
+
+    <div class="field">
+      <label for="payment-method">Payment method</label>
+      <select id="payment-method" name="payment_method">
+        <option value="CASH" selected>Cash</option>
+        <option value="CARD">Card</option>
+        <option value="MOBILE_MONEY">Mobile money</option>
+        <option value="BANK_TRANSFER">Bank transfer</option>
+        <option value="OTHER">Other</option>
+      </select>
+    </div>
+
+    <div class="field" id="tx-ref-field">
+      <label for="tx-ref">Transaction reference <span class="optional">(optional)</span></label>
+      <input id="tx-ref" name="tx_ref" type="text" maxlength="128" autocomplete="off" aria-describedby="tx-ref-hint">
+      <p class="field__hint" id="tx-ref-hint">From the card machine, mobile money or bank receipt.</p>
+    </div>
+
+    <div class="field">
+      <label for="receipt-number">Receipt number <span class="optional">(optional)</span></label>
+      <input id="receipt-number" name="receipt_number" type="text" maxlength="64" autocomplete="off" aria-describedby="receipt-hint">
+      <p class="field__hint" id="receipt-hint">Leave blank to create one automatically.</p>
+    </div>
+
+    <p class="flash flash--error" id="sale-error" role="alert" hidden></p>
+
+    <button type="submit" class="btn btn--primary btn--block" id="sale-submit">Record sale</button>
+  </aside>
+
+  {# Phones only: keeps the running total in view while scrolling the product list. #}
+  <div class="sale-bar" id="sale-bar" hidden>
+    <span>Total <strong id="sale-bar-total">0.00</strong></span>
+    <a class="btn btn--primary btn--sm" href="#summary-heading">Review order</a>
+  </div>
+</form>
+{% else %}
+<section class="panel">
+  <div class="empty-state">
+    <strong>No products in stock</strong>
+    <p>Add products or record a stock-in before making a sale.</p>
+    <a class="btn btn--primary btn--sm" href="{{ url_for('list_products') }}">Go to products</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block page_scripts %}
+<script src="{{ url_for('static', filename='js/pages/new-sale.js') }}" defer></script>
+{% endblock %}
