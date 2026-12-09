@@ -1,0 +1,76 @@
+/* Users page. Loaded only by users.html. */
+
+.table__actions form {
+  display: inline;
+  margin: 0;
+}
+
+/* Deactivated people are shown faded */
+tr.is-inactive .table__title,
+tr.is-inactive .table__sub {
+  opacity: 0.6;
+}
+
+/* Info box (e.g. "bot not connected yet") */
+.notice {
+  padding: 0.9rem 1rem;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--color-text);
+  background: var(--color-warning-bg);
+  border: 1px solid #f3d49c;
+  border-radius: var(--radius-sm);
+}
+
+.notice code {
+  padding: 0.05rem 0.3rem;
+  font-size: 0.88em;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 4px;
+}
+
+/* Checkbox with a title and hint */
+.checkbox {
+  display: flex;
+  gap: 0.7rem;
+  align-items: flex-start;
+  padding: 0.8rem;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.checkbox input {
+  width: 18px;
+  height: 18px;
+  margin-top: 0.15rem;
+  accent-color: var(--color-primary);
+}
+
+.checkbox > span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+/* Invite link + copy button */
+.invite-box {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.invite-box .input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.steps {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.92rem;
+  color: var(--color-muted);
+}

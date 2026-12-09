@@ -59,3 +59,6 @@ CREATE TABLE sale_items (
 
 CREATE INDEX idx_sale_items_sale_id ON sale_items(sale_id);
 CREATE INDEX idx_sale_items_product_id ON sale_items(product_id);
+
+-- New database? After this file, also run every file in migrations/ in order
+-- (starting with migrations/001_staff_and_telegram.sql).

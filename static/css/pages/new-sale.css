@@ -1,0 +1,204 @@
+/* New sale page. Loaded only by new_sale.html. */
+.sale-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* Order summary stays in view while scrolling the product list */
+.sale-summary {
+  position: sticky;
+  top: 80px;
+  display: grid;
+  gap: 1rem;
+}
+
+.sale-summary h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.05rem;
+}
+
+/* Selected products are highlighted in the list */
+.sale-table tr.is-selected {
+  background: var(--color-primary-soft);
+}
+
+.sale-table tr.is-selected:hover {
+  background: var(--color-primary-soft);
+}
+
+.sale-table .badge {
+  margin-left: 0.35rem;
+}
+
+/* ---------- Quantity picker ---------- */
+.qty {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.qty__btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  color: var(--color-primary);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.qty__btn:hover {
+  background: var(--color-primary-soft);
+}
+
+.qty__btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+
+.qty__input {
+  width: 3.5rem;
+  height: 36px;
+  padding: 0 0.25rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-inline: 1px solid var(--color-border);
+  -moz-appearance: textfield;
+}
+
+.qty__input::-webkit-inner-spin-button,
+.qty__input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.qty__input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+
+.qty__input[aria-invalid="true"] {
+  color: var(--color-danger);
+  box-shadow: inset 0 0 0 2px var(--color-danger);
+}
+
+/* ---------- Cart ---------- */
+.cart {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cart__line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cart__info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.cart__name {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cart__meta {
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+.cart__amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cart__remove {
+  width: 28px;
+  height: 28px;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: var(--color-muted);
+}
+
+.cart-empty {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--color-muted);
+}
+
+.sale-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-top: 0.9rem;
+  font-weight: 600;
+  border-top: 1px solid var(--color-border);
+}
+
+.sale-total strong {
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sale-summary .flash {
+  margin: 0;
+}
+
+/* Bottom bar with the running total (phones/tablets only) */
+.sale-bar {
+  display: none;
+}
+
+@media (max-width: 1020px) {
+  .sale-layout {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 4.5rem; /* room for the bottom bar */
+  }
+
+  .sale-summary {
+    position: static;
+    scroll-margin-top: 80px;
+  }
+
+  .sale-bar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-border);
+    box-shadow: 0 -4px 16px rgba(16, 24, 40, 0.08);
+  }
+
+  .sale-bar strong {
+    margin-left: 0.35rem;
+    font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
+  }
+}

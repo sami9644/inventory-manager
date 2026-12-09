@@ -1,0 +1,13 @@
+{
+  "name": "inventory-manager-dev-db",
+  "private": true,
+  "description": "Local practice PostgreSQL (PGlite) for development. Never used in production.",
+  "type": "module",
+  "scripts": {
+    "db": "node db-server.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-socket": "0.3.1"
+  }
+}

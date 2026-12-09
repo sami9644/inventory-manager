@@ -14,9 +14,11 @@
 {% block body %}
 {% set nav_items = [
   ("dashboard", "Dashboard", "home"),
+  ("create_sale", "New sale", "cart"),
   ("list_products", "Products", "box"),
   ("stock_history", "Stock history", "swap"),
-  ("create_sale", "New sale", "chart"),
+  ("reports", "Reports", "chart"),
+  ("list_users", "Users", "users"),
 ] %}
 <div class="app" data-login-url="{{ url_for('login') }}">
   <aside class="sidebar" id="sidebar" aria-label="Main navigation">
@@ -36,12 +38,16 @@
     </nav>
 
     <div class="sidebar__footer">
-      <span class="avatar" data-user-initials aria-hidden="true"></span>
+      {% set admin_name = session.get("admin_user") or "Admin" %}
+      <span class="avatar" data-user-initials aria-hidden="true">{{ admin_name[:1] | upper }}</span>
       <div class="sidebar__user">
-        <span class="sidebar__user-name" data-user-name>{{ session.get("admin_user", "") }}</span>
-        <span class="sidebar__user-role" data-user-role></span>
+        <span class="sidebar__user-name" data-user-name>{{ admin_name }}</span>
+        <span class="sidebar__user-role" data-user-role>Administrator</span>
       </div>
-      <a href="{{ url_for('logout') }}" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</a>
+      <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+        {{ csrf_field() }}
+        <button type="submit" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</button>
+      </form>
     </div>
   </aside>
   <div class="sidebar-backdrop" data-nav-close hidden></div>
@@ -62,7 +68,7 @@
 {% endblock %}
 
 {% block scripts %}
-<!-- <script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script> -->
+<script src="{{ url_for('static', filename='js/core/ui.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/core/app-shell.js') }}" defer></script>
 {% block page_scripts %}{% endblock %}
 {% endblock %}

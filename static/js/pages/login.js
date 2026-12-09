@@ -1,21 +1,12 @@
-// Login page: inline validation + sign-in.
-// Mock mode (APP_CONFIG.useMockApi): checks credentials with Api.login() against mock users.
-// Real mode: the form posts to /login as a normal HTML form and Flask handles it.
+// Login page: inline validation and show/hide password.
+// The form posts to /login as a normal HTML form; Flask checks the credentials.
 (function () {
   "use strict";
 
   const form = document.getElementById("login-form");
   if (!form) return;
 
-  const alertBox = document.getElementById("login-alert");
   const submitButton = form.querySelector('button[type="submit"]');
-  const submitLabel = submitButton.textContent;
-
-  // Already signed in (mock mode): go straight to the dashboard.
-  if (Api.isMock && Api.getCurrentUser()) {
-    window.location.replace(form.dataset.successUrl);
-    return;
-  }
 
   // Without JS, the browser's built-in "required" checks still apply.
   // With JS, we take over so messages appear inline.
@@ -33,16 +24,6 @@
     return !message;
   }
 
-  function showAlert(message) {
-    alertBox.textContent = message;
-    alertBox.hidden = !message;
-  }
-
-  function setBusy(busy) {
-    submitButton.disabled = busy;
-    submitButton.textContent = busy ? "Signing in…" : submitLabel;
-  }
-
   Object.keys(rules).forEach((name) => {
     const input = form.elements[name];
     // Re-check as the user fixes a field that was already flagged.
@@ -54,36 +35,21 @@
     });
   });
 
-  // form.addEventListener("submit", async (event) => {
-  //   showAlert("");
-
-  //   let firstInvalid = null;
-  //   Object.keys(rules).forEach((name) => {
-  //     const input = form.elements[name];
-  //     if (!validateField(input) && !firstInvalid) firstInvalid = input;
-  //   });
-  //   if (firstInvalid) {
-  //     event.preventDefault();
-  //     firstInvalid.focus();
-  //     return;
-  //   }
-
-  //   setBusy(true);
-  //   if (!Api.isMock) return; // real backend: let the browser submit the form
-
-  //   event.preventDefault();
-  //   const result = await Api.login(form.elements.username.value, form.elements.password.value);
-
-  //   if (result.ok) {
-  //     window.location.href = form.dataset.successUrl;
-  //     return;
-  //   }
-
-  //   setBusy(false);
-  //   showAlert(result.error);
-  //   form.elements.password.value = "";
-  //   form.elements.password.focus();
-  // });
+  form.addEventListener("submit", (event) => {
+    let firstInvalid = null;
+    Object.keys(rules).forEach((name) => {
+      const input = form.elements[name];
+      if (!validateField(input) && !firstInvalid) firstInvalid = input;
+    });
+    if (firstInvalid) {
+      event.preventDefault();
+      firstInvalid.focus();
+      return;
+    }
+    // Valid: let the browser send the form, and prevent a double click.
+    submitButton.disabled = true;
+    submitButton.textContent = "Signing in…";
+  });
 
   // Show / hide password.
   document.querySelectorAll("[data-toggle-password]").forEach((toggle) => {

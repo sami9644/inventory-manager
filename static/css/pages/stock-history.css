@@ -1,0 +1,52 @@
+/* Stock history page. Loaded only by stock_history.html. */
+.summary-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.summary-tile {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.summary-tile__label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.summary-tile--in .summary-tile__label  { color: var(--color-success); }
+.summary-tile--out .summary-tile__label { color: var(--color-danger); }
+
+.summary-tile__value {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.history-limit {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--color-border);
+}
+
+@media (max-width: 520px) {
+  .summary-row {
+    gap: 0.5rem;
+  }
+
+  .summary-tile {
+    padding: 0.7rem;
+  }
+
+  .summary-tile__value {
+    font-size: 1.25rem;
+  }
+}

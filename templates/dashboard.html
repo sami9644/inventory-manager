@@ -55,7 +55,7 @@
         {% for row in payment_breakdown %}
           <li class="list__item">
             <div>
-              <strong>{{ row.payment_method }}</strong>
+              <strong>{{ payment_methods.get(row.payment_method, row.payment_method) }}</strong>
               <span class="list__meta">{{ row.tx_count }} tx</span>
             </div>
             <strong>{{ "%.2f"|format(row.amount or 0) }}</strong>
@@ -107,6 +107,7 @@
               <th>Unit price</th>
               <th>Line total</th>
               <th>Payment</th>
+              <th>Sold by</th>
               <th>Time</th>
             </tr>
           </thead>
@@ -118,8 +119,9 @@
                 <td>{{ sale.quantity }}</td>
                 <td>{{ "%.2f"|format(sale.unit_price or 0) }}</td>
                 <td>{{ "%.2f"|format(sale.line_total or 0) }}</td>
-                <td>{{ sale.payment_method }}{% if sale.tx_ref %} · {{ sale.tx_ref }}{% endif %}</td>
-                <td>{{ sale.sold_at.strftime('%H:%M') if sale.sold_at else '' }}</td>
+                <td>{{ payment_methods.get(sale.payment_method, sale.payment_method) }}{% if sale.tx_ref %} · {{ sale.tx_ref }}{% endif %}</td>
+                <td class="nowrap">{{ sale.sold_by }}{% if sale.source == "telegram" %} <span class="badge badge--info">Telegram</span>{% endif %}</td>
+                <td>{{ (sale.sold_at | local).strftime('%H:%M') if sale.sold_at else '' }}</td>
               </tr>
             {% endfor %}
           </tbody>
@@ -127,6 +129,32 @@
       </div>
     {% else %}
       <p class="panel__note">No sales recorded for {{ report_date.isoformat() }}.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel panel--wide" aria-labelledby="recent-heading">
+    <header class="panel__header">
+      <h2 id="recent-heading">Latest stock activity</h2>
+      <a class="link" href="{{ url_for('stock_history') }}">See all</a>
+    </header>
+    {% if recent_activity %}
+      <ul class="list">
+        {% for m in recent_activity %}
+          <li class="list__item">
+            <div>
+              <strong>{{ m.done_by }}</strong>
+              {% if m.movement_type == "STOCK_IN" %}added <strong>{{ m.quantity_delta }}</strong>
+              {% elif m.movement_type == "STOCK_OUT" %}{{ "sold" if m.sale_id else "removed" }} <strong>{{ -m.quantity_delta }}</strong>
+              {% else %}counted, {{ "+" if m.quantity_delta > 0 else "−" }}{{ m.quantity_delta | abs }}{% endif %}
+              · {{ m.product_name }}
+              <span class="list__meta">now {{ m.stock_after }}{% if m.source == "telegram" %} · via Telegram{% endif %}</span>
+            </div>
+            <time class="list__meta nowrap" datetime="{{ m.created_at.isoformat() }}">{{ (m.created_at | local).strftime('%b %d, %H:%M') }}</time>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">No stock activity yet.</p>
     {% endif %}
   </section>
 </div>

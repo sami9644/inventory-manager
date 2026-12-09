@@ -1,0 +1,13 @@
+/* Products page. Loaded only by products.html. */
+
+/* Keep the action buttons from wrapping on wide screens */
+.table__actions form {
+  display: inline;
+  margin: 0;
+}
+
+@media (min-width: 721px) {
+  .table td.table__cell--main {
+    min-width: 220px;
+  }
+}
