@@ -541,6 +541,22 @@ def database_problem():
     return None
 
 
+def connect_to_telegram():
+    """Check the token and switch to polling, waiting out network drops instead of crashing."""
+    while True:
+        try:
+            me = tg.call("getMe")
+            tg.call("deleteWebhook")  # this bot uses polling
+            return me
+        except tg.TelegramError as error:
+            if "Unauthorized" in str(error) or "Not Found" in str(error):
+                print("Bot not started: Telegram rejected TELEGRAM_BOT_TOKEN. "
+                      "Copy the token from @BotFather into .env again.")
+                sys.exit(1)
+            log.warning("Can't reach Telegram yet (%s). Check the internet connection; retrying in 5 seconds.", error)
+            time.sleep(5)
+
+
 def main():
     if not tg.is_configured():
         print("TELEGRAM_BOT_TOKEN is missing. Create a bot with @BotFather and add the token to .env.")
@@ -549,8 +565,7 @@ def main():
     if problem:
         print(f"Bot not started: {problem}")
         sys.exit(1)
-    me = tg.call("getMe")
-    tg.call("deleteWebhook")  # this bot uses polling
+    me = connect_to_telegram()
     print(f"Bot @{me['username']} is running. Press Ctrl+C to stop.")
 
     offset = None

@@ -55,7 +55,7 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 │   ├── js/core/            # Shared by pages: ui.js (helpers, confirm pop-up), app-shell.js (phone menu)
 │   ├── js/pages/           # One script per page
 │   └── images/
-├── dev/                    # Local practice database + sample data (development only)
+├── dev/                    # Local practice database (development only)
 ├── .env.example            # Every setting, explained; copy to .env
 └── requirements.txt
 ```
@@ -169,7 +169,7 @@ In production run the website with `gunicorn app:app` and keep `python bot.py` r
 
 ## Trying It Locally With Practice Data
 
-`dev/` contains a local PostgreSQL (PGlite, runs in Node.js) and two weeks of sample sales, so you can try everything without touching Supabase.
+`dev/` contains a local PostgreSQL (PGlite, runs in Node.js), so you can try everything without touching Supabase. It starts empty: add your own products, users, stock and sales on the website.
 
 ```bash
 # Terminal 1 – practice database (needs Node.js)
@@ -178,7 +178,7 @@ npm install        # first time only
 npm run db
 
 # Terminal 2 – from the project root
-python dev/setup_db.py   # creates tables + sample data (erases the practice data)
+python dev/setup_db.py   # creates empty tables (add --reset to erase everything and start over)
 python dev/run.py        # website at http://127.0.0.1:5001  ·  admin / admin123
 python dev/run.py bot    # optional: the bot, using the practice data (needs the token in .env)
 ```
