@@ -105,7 +105,7 @@
                 data-person="{{ m.done_by }}"
                 data-source="{{ m.source }}">
               <td data-label="Date" class="nowrap">
-                <time datetime="{{ m.created_at.isoformat() }}" data-local-time>{{ m.created_at.strftime('%b %d, %Y %H:%M') }}</time>
+                <time datetime="{{ m.created_at.isoformat() }}" data-local-time>{{ (m.created_at | local).strftime('%b %d, %Y %H:%M') }}</time>
               </td>
               <td class="table__cell--main">
                 <span class="table__title">{{ m.product_name }}</span>

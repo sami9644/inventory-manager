@@ -69,16 +69,21 @@ pip install -r requirements.txt
 
 ### 2. Configure Environment Variables
 
-Copy `.env.example` to `.env` and fill it in:
+Copy `.env.example` to `.env` and fill it in (every setting is explained there):
 
 ```env
 DATABASE_URL=postgresql://postgres.[your-project-ref]:[your-password]@aws-0-[region].pooler.supabase.com:6543/postgres
 admin_user=admin
-admin_pass=your_strong_password
-SECRET_KEY=your_random_flask_secret_key
-TELEGRAM_BOT_TOKEN=123456789:AA...        # from @BotFather
-TELEGRAM_BOT_USERNAME=your_shop_bot      # the bot's username, without @
+admin_pass=a-strong-password           # 8+ characters, not "admin"/"admin123"/"password"
+SECRET_KEY=...                         # python -c "import secrets; print(secrets.token_hex(32))"
+APP_TIMEZONE=Africa/Addis_Ababa        # the shop's time zone (default UTC)
+APP_ENV=production                     # use "development" only on your own computer
+TRUST_PROXY=1                          # when hosted behind a proxy (Render, Railway, Nginx)
+TELEGRAM_BOT_TOKEN=123456789:AA...     # from @BotFather
+TELEGRAM_BOT_USERNAME=your_shop_bot    # the bot's username, without @
 ```
+
+**The website refuses to start in production** if `SECRET_KEY` is missing, `admin_pass` is weak, or `DATABASE_URL` is missing; the error says exactly what to fix.
 
 ### 3. Apply the Database Schema
 
@@ -90,7 +95,7 @@ psql "$DATABASE_URL" -f migrations/001_staff_and_telegram.sql
 
 **New database:** run `schema.sql`, then every file in `migrations/` in order.
 
-The migration only adds the `staff` table and two columns to `stock_movements` and `sales`; it doesn't change existing data and is safe to run twice.
+The migration adds the `staff` table, `staff_id` / `source` / `client_ref` columns on `stock_movements` and `sales`, and database checks (every stock change must add up; `source` is `web` or `telegram`). It doesn't change existing data, runs as one transaction (all or nothing) and is safe to run twice.
 
 ### 4. Create the Telegram Bot (once)
 
@@ -107,7 +112,36 @@ python app.py     # website at http://127.0.0.1:5000
 python bot.py     # Telegram bot (keep it running)
 ```
 
-In production run the website with `gunicorn app:app` and keep `python bot.py` running as a background worker (e.g. a Render/Railway "worker" service or a systemd service). Only run **one** copy of the bot.
+In production run the website with `gunicorn app:app` and keep `python bot.py` running as a background worker (e.g. a Render/Railway "worker" service or a systemd service). Only run **one** copy of the bot. Never run `app.py` with `FLASK_DEBUG=1` on a server.
+
+## Production Checklist
+
+- [ ] HTTPS in front of the site (login cookies are only sent over HTTPS in production).
+- [ ] Strong `admin_pass` and a random `SECRET_KEY` in `.env`; `.env` is **not** committed to git.
+- [ ] `APP_TIMEZONE` set to the shop's time zone, `TRUST_PROXY=1` if behind a proxy.
+- [ ] Migration `001_staff_and_telegram.sql` applied.
+- [ ] Website (`gunicorn app:app`) and exactly one bot (`python bot.py`) running.
+- [ ] Supabase backups enabled (Project Settings → Database → Backups).
+
+### Built-in protection
+
+| Area | What the app does |
+| :--- | :--- |
+| Sign-in | Constant-time password check; 10 failed attempts per IP in 15 minutes, then a 15-minute wait; new session at login; sessions expire after 12 hours |
+| Cookies | `HttpOnly`, `SameSite=Lax`, `Secure` in production |
+| Forms | CSRF token on every form (JSON API: send it in the `X-CSRF-Token` header); sign-out is a POST |
+| Pages | Content-Security-Policy, no framing (clickjacking), `nosniff`, private pages not cached |
+| Stock | Row locks in a fixed order (no overselling, no deadlocks); database checks that every change adds up and stock never goes negative |
+| Double submits | Each sale / stock form carries a one-time ID; sending it twice saves it once |
+| Telegram | Only linked, active staff; one-time invite links; confirmation before every change; a re-sent update after a restart can't save twice |
+| Errors | Friendly pages (404, expired form, database unavailable, unexpected error); details go to the server log, never to the page |
+| Exports | CSV cells starting with `=`, `+`, `-`, `@` are neutralised so spreadsheets don't run them as formulas |
+
+### Known limits (by design, to keep things simple)
+
+- The Products and New sale pages list every product on one page: comfortable up to roughly 1,500 products. A larger catalogue would need server-side search and paging on those two pages.
+- Failed sign-in counts are kept in memory per worker process, so with several gunicorn workers the limit applies per worker.
+- Bot conversations are kept in memory: if the bot restarts, someone in the middle of an action simply starts it again.
 
 ## Trying It Locally With Practice Data
 
@@ -129,12 +163,12 @@ python dev/run.py bot    # optional: the bot, using the practice data (needs the
 
 ## Application Routes
 
-All routes except `/login` require an authenticated admin session (`@login_required`).
+All routes except `/login` require an authenticated admin session (`@login_required`). Every `POST` needs the CSRF token (form field `csrf_token`, or header `X-CSRF-Token` for JSON).
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
 | `GET`, `POST` | `/login` | Admin login using `.env` (`admin_user` & `admin_pass`). |
-| `GET` | `/logout` | Clears the active admin session. |
+| `POST` | `/logout` | Signs out (needs the CSRF token). |
 | `GET` | `/` | Dashboard for a day (`?date=YYYY-MM-DD`): sales, payments, low stock, latest stock activity. |
 | `GET` | `/products` | Active products. |
 | `POST` | `/products/add` | Creates a product; opening stock is logged as a `STOCK_IN`. |
@@ -153,13 +187,14 @@ All routes except `/login` require an authenticated admin session (`@login_requi
 
 ## API Checkout Payload Example (`POST /sales/new`)
 
-In addition to standard HTML form submissions (`product_id[]` and `quantity[]`), `/sales/new` accepts `application/json` requests:
+In addition to standard HTML form submissions (`product_id[]` and `quantity[]`), `/sales/new` accepts `application/json` requests from a signed-in session, with the `X-CSRF-Token` header. The optional `client_ref` (a UUID) makes retries safe: the same `client_ref` is only recorded once.
 
 ```json
 {
   "payment_method": "MOBILE_MONEY",
   "tx_ref": "TXN-20261126-8841",
   "receipt_number": "RCP-20261126-001",
+  "client_ref": "0b1f6c1e-6a0f-4a34-9d3e-0c8f3f2a9b10",
   "items": [
     {
       "product_id": "550e8400-e29b-41d4-a716-446655440000",

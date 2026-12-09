@@ -71,7 +71,7 @@
               </td>
               <td data-label="Low-stock alerts">{{ "Yes" if s.low_stock_alerts else "No" }}</td>
               <td data-label="Last stock activity" class="nowrap">
-                {% if s.last_activity %}<time datetime="{{ s.last_activity.isoformat() }}">{{ s.last_activity.strftime('%b %d, %H:%M') }}</time>{% else %}—{% endif %}
+                {% if s.last_activity %}<time datetime="{{ s.last_activity.isoformat() }}">{{ (s.last_activity | local).strftime('%b %d, %H:%M') }}</time>{% else %}—{% endif %}
               </td>
               <td data-label="Status">
                 {% if s.is_active %}<span class="badge badge--success">Active</span>
@@ -84,11 +84,11 @@
                   {% endif %}
                   <button type="button" class="btn btn--ghost btn--sm" data-action="edit">Edit</button>
                   {% if s.telegram_user_id %}
-                    <form method="post" action="{{ url_for('reset_user_link', staff_id=s.id) }}" data-confirm-reset>
+                    <form method="post" action="{{ url_for('reset_user_link', staff_id=s.id) }}" data-confirm-reset>{{ csrf_field() }}
                       <button type="submit" class="btn btn--ghost btn--sm">New link</button>
                     </form>
                   {% endif %}
-                  <form method="post" action="{{ url_for('set_user_status', staff_id=s.id) }}" {{ "data-confirm-deactivate" if s.is_active }}>
+                  <form method="post" action="{{ url_for('set_user_status', staff_id=s.id) }}" {{ "data-confirm-deactivate" if s.is_active }}>{{ csrf_field() }}
                     <input type="hidden" name="active" value="{{ '0' if s.is_active else '1' }}">
                     {% if s.is_active %}
                       <button type="submit" class="btn btn--ghost btn--danger-text btn--sm">Deactivate</button>
@@ -115,6 +115,7 @@
 {# ---------- Add / edit user ---------- #}
 <dialog class="modal" id="user-dialog" aria-labelledby="user-dialog-title">
   <form method="post" action="{{ url_for('add_user') }}" id="user-form" data-add-url="{{ url_for('add_user') }}">
+    {{ csrf_field() }}
     <div class="modal__header">
       <h2 id="user-dialog-title">Add user</h2>
       <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>

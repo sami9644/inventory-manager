@@ -15,6 +15,9 @@
 {% block content %}
 {% if products %}
 <form method="post" action="{{ url_for('create_sale') }}" id="sale-form" class="sale-layout">
+  {{ csrf_field() }}
+  {# One-time ID: if this form is sent twice (double click, refresh), the sale is saved once. #}
+  <input type="hidden" name="client_ref" value="{{ form_ref }}">
   <section class="panel panel--table" aria-label="Choose products">
     <div class="toolbar">
       <div class="field toolbar__search">

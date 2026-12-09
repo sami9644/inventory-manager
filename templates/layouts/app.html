@@ -44,7 +44,10 @@
         <span class="sidebar__user-name" data-user-name>{{ admin_name }}</span>
         <span class="sidebar__user-role" data-user-role>Administrator</span>
       </div>
-      <a href="{{ url_for('logout') }}" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</a>
+      <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+        {{ csrf_field() }}
+        <button type="submit" class="icon-btn" data-logout aria-label="Sign out" title="Sign out">{{ icon("logout") }}</button>
+      </form>
     </div>
   </aside>
   <div class="sidebar-backdrop" data-nav-close hidden></div>

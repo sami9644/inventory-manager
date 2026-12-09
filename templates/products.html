@@ -86,7 +86,7 @@
                 <div class="table__actions">
                   <button type="button" class="btn btn--ghost btn--sm" data-action="stock">Stock</button>
                   <button type="button" class="btn btn--ghost btn--sm" data-action="edit">Edit</button>
-                  <form method="post" action="{{ url_for('delete_product', product_id=p.id) }}" data-delete-form>
+                  <form method="post" action="{{ url_for('delete_product', product_id=p.id) }}" data-delete-form>{{ csrf_field() }}
                     <button type="submit" class="btn btn--ghost btn--danger-text btn--sm">Remove</button>
                   </form>
                 </div>
@@ -109,6 +109,7 @@
 {# ---------- Add / edit product ---------- #}
 <dialog class="modal" id="product-dialog" aria-labelledby="product-dialog-title">
   <form method="post" action="{{ url_for('add_product') }}" id="product-form" data-add-url="{{ url_for('add_product') }}">
+    {{ csrf_field() }}
     <div class="modal__header">
       <h2 id="product-dialog-title">Add product</h2>
       <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon("x") }}</button>
@@ -173,6 +174,9 @@
 {# ---------- Stock in / out / count ---------- #}
 <dialog class="modal" id="stock-dialog" aria-labelledby="stock-dialog-title">
   <form method="post" action="{{ url_for('stock_move') }}" id="stock-form">
+    {{ csrf_field() }}
+    {# One-time ID: a double submit is saved only once. A new one comes with every page load. #}
+    <input type="hidden" name="client_ref" value="{{ form_ref }}">
     <input type="hidden" name="product_id" id="sf-product-id">
     <div class="modal__header">
       <div>

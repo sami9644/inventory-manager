@@ -87,7 +87,10 @@
 
   // ---------- CSV export (rows currently shown) ----------
   function csvCell(value) {
-    const text = String(value ?? "");
+    let text = String(value ?? "");
+    // Stop spreadsheet apps from running text such as "=HYPERLINK(...)" as a formula.
+    // (Numbers like "-3" are left alone so the Change column stays numeric.)
+    if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)) text = "'" + text;
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   }
 

@@ -121,7 +121,7 @@
                 <td>{{ "%.2f"|format(sale.line_total or 0) }}</td>
                 <td>{{ payment_methods.get(sale.payment_method, sale.payment_method) }}{% if sale.tx_ref %} · {{ sale.tx_ref }}{% endif %}</td>
                 <td class="nowrap">{{ sale.sold_by }}{% if sale.source == "telegram" %} <span class="badge badge--info">Telegram</span>{% endif %}</td>
-                <td>{{ sale.sold_at.strftime('%H:%M') if sale.sold_at else '' }}</td>
+                <td>{{ (sale.sold_at | local).strftime('%H:%M') if sale.sold_at else '' }}</td>
               </tr>
             {% endfor %}
           </tbody>
@@ -149,7 +149,7 @@
               · {{ m.product_name }}
               <span class="list__meta">now {{ m.stock_after }}{% if m.source == "telegram" %} · via Telegram{% endif %}</span>
             </div>
-            <time class="list__meta nowrap" datetime="{{ m.created_at.isoformat() }}">{{ m.created_at.strftime('%b %d, %H:%M') }}</time>
+            <time class="list__meta nowrap" datetime="{{ m.created_at.isoformat() }}">{{ (m.created_at | local).strftime('%b %d, %H:%M') }}</time>
           </li>
         {% endfor %}
       </ul>

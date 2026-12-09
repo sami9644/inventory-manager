@@ -10,14 +10,18 @@ on the website immediately (Products, Stock history, Dashboard, Reports).
 Staff must be added on the website's Users page first; they connect by
 opening the invite link shown there.
 """
+import logging
+import os
 import sys
 import time
-import traceback
 from contextlib import contextmanager
 
 import inventory as inv
 import telegram_api as tg
 from telegram_api import escape as esc
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("bot")
 
 # ---------- Menu ----------
 
@@ -71,6 +75,8 @@ HELP = (
     "You can also just type a product name to check its stock.\n"
     "Send /cancel to stop what you're doing."
 )
+
+MAX_LIST_LINES = 40  # keeps lists well under Telegram's 4096-character message limit
 
 SESSIONS = {}        # telegram user id → current conversation step
 PENDING_ALERTS = []  # stock changes to check for low-stock alerts after commit
@@ -136,13 +142,28 @@ def cart_text(session, cur):
 # ---------- Entry point for every update ----------
 
 def handle_update(update):
+    """
+    Handle one Telegram update. Every change needs a conversation that only exists
+    in this process (SESSIONS), so if Telegram re-sends an update after a restart,
+    nothing can be saved twice.
+    """
     PENDING_ALERTS.clear()
-    if "callback_query" in update:
+    query = update.get("callback_query")
+    message = update.get("message")
+    if not query and not message:
+        return  # edited messages, channel posts, etc. are ignored
+    user_id = (query or message).get("from", {}).get("id")
+    chat_id = ((query or {}).get("message") or message or {}).get("chat", {}).get("id", user_id)
+    try:
         with database() as conn:
-            on_button(update["callback_query"], conn)
-    elif "message" in update:
-        with database() as conn:
-            on_message(update["message"], conn)
+            if query:
+                on_button(query, conn)
+            else:
+                on_message(message, conn)
+    except inv.InventoryError as error:
+        # A problem the person can fix (e.g. the product was removed meanwhile): say so and start over.
+        SESSIONS.pop(user_id, None)
+        send(chat_id, f"⚠️ {esc(error)}\nPlease start again.", MAIN_MENU)
     if PENDING_ALERTS:
         inv.send_low_stock_alerts(list(PENDING_ALERTS))
 
@@ -227,8 +248,11 @@ def start_action(action, chat_id, user_id, cur):
         if not items:
             send(chat_id, "✅ Nothing is low. Every product is above its reorder level.", MAIN_MENU)
             return
-        lines = [f"• {esc(p['name'])}: <b>{p['current_stock']}</b> (min {p['reorder_level']})"
-                 + (" ❌" if p["current_stock"] <= 0 else "") for p in items]
+        shown = items[:MAX_LIST_LINES]  # Telegram messages are limited to 4096 characters
+        lines = [f"• {esc(p['name'][:60])}: <b>{p['current_stock']}</b> (min {p['reorder_level']})"
+                 + (" ❌" if p["current_stock"] <= 0 else "") for p in shown]
+        if len(items) > len(shown):
+            lines.append(f"…and {len(items) - len(shown)} more. See the full list on the website.")
         send(chat_id, "⚠️ <b>Low stock</b>\n" + "\n".join(lines), MAIN_MENU)
         return
 
@@ -487,7 +511,7 @@ def main():
         try:
             updates = tg.get_updates(offset)
         except tg.TelegramError as error:
-            print(f"[bot] {error} - retrying in 5 seconds")
+            log.warning("Telegram unreachable (%s), retrying in 5 seconds", error)
             time.sleep(5)
             continue
         for update in updates:
@@ -495,7 +519,7 @@ def main():
             try:
                 handle_update(update)
             except Exception:  # noqa: BLE001 – keep the bot running whatever happens
-                traceback.print_exc()
+                log.exception("Handling update %s failed", update.get("update_id"))
                 chat = (update.get("message") or (update.get("callback_query") or {}).get("message") or {}).get("chat")
                 if chat:
                     try:

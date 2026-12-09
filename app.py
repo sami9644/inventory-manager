@@ -1,12 +1,21 @@
 import csv
+import hmac
 import io
+import logging
 import os
+import secrets
+import threading
+import time
+import uuid
+from collections import defaultdict, deque
 from functools import wraps
-from datetime import datetime, date, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
 from flask import Flask, request, session, redirect, url_for, render_template, flash, jsonify, Response
+from markupsafe import Markup
+from werkzeug.middleware.proxy_fix import ProxyFix
 from dotenv import load_dotenv
 
 import inventory as inv
@@ -14,15 +23,61 @@ import telegram_api
 
 load_dotenv()
 
-app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY", "super-secret-shop-key-change-me")
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("app")
 
-ADMIN_USER = os.getenv("admin_user", "admin")
-ADMIN_PASS = os.getenv("admin_pass", "admin123")
+# --- SETTINGS ---
+# APP_ENV=development relaxes the checks below for local testing (dev/run.py sets it).
+# Anything else is treated as production.
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower()
+IS_PRODUCTION = APP_ENV != "development"
+
+ADMIN_USER = os.getenv("admin_user", "")
+ADMIN_PASS = os.getenv("admin_pass", "")
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+WEAK_PASSWORDS = {"admin", "admin123", "password", "12345678", "123456789", "qwerty123"}
+
+
+def _settings_problems():
+    problems = []
+    if len(SECRET_KEY) < 16:
+        problems.append("SECRET_KEY must be a long random value (at least 16 characters).")
+    if not ADMIN_USER or not ADMIN_PASS:
+        problems.append("admin_user and admin_pass must be set.")
+    elif len(ADMIN_PASS) < 8 or ADMIN_PASS.lower() in WEAK_PASSWORDS:
+        problems.append("admin_pass is too weak: use at least 8 characters and not a common password.")
+    if not os.getenv("DATABASE_URL"):
+        problems.append("DATABASE_URL must be set.")
+    return problems
+
+
+_problems = _settings_problems()
+if _problems and IS_PRODUCTION:
+    raise RuntimeError("Not starting, fix these settings in .env:\n  - " + "\n  - ".join(_problems))
+for _problem in _problems:
+    log.warning("Development only: %s", _problem)
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=SECRET_KEY if len(SECRET_KEY) >= 16 else secrets.token_hex(32),  # random key only in development
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    # Secure cookies need HTTPS. Set SESSION_COOKIE_SECURE=0 only for a production test without HTTPS.
+    SESSION_COOKIE_SECURE=IS_PRODUCTION and os.getenv("SESSION_COOKIE_SECURE", "1") != "0",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=1024 * 1024,  # forms here are tiny; refuse huge request bodies
+)
+
+# Behind a proxy/load balancer (Render, Railway, Nginx…), set TRUST_PROXY=1 so the
+# real visitor IP and https are seen (needed for login rate limiting).
+if os.getenv("TRUST_PROXY") == "1":
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
 # The database connection (DATABASE_URL) and all stock/sale rules live in
 # inventory.py, shared with the Telegram bot (bot.py).
 get_db = inv.get_db
+
+GENERIC_ERROR = "Something went wrong and nothing was saved. Please try again."
 
 
 def login_required(f):
@@ -43,7 +98,98 @@ def template_globals():
     }
 
 
-def form_number(name, label, default=None, whole=False):
+@app.template_filter("local")
+def local_time(value):
+    """Show a stored (UTC) time in the shop's time zone (APP_TIMEZONE)."""
+    return inv.to_local(value)
+
+
+# --- CSRF PROTECTION ---
+# Every form carries a secret token from the session; a form posted from another
+# website can't know it, so it is refused.
+
+def csrf_token():
+    token = session.get("_csrf")
+    if not token:
+        token = session["_csrf"] = secrets.token_urlsafe(32)
+    return token
+
+
+def csrf_field():
+    return Markup('<input type="hidden" name="csrf_token" value="%s">') % csrf_token()
+
+
+app.jinja_env.globals.update(csrf_token=csrf_token, csrf_field=csrf_field)
+
+
+def render_error(status, title, message):
+    return render_template("error.html", title=title, message=message, status=status), status
+
+
+@app.before_request
+def protect_from_csrf():
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        expected = session.get("_csrf", "")
+        sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
+        if not expected or not hmac.compare_digest(expected, sent):
+            log.warning("CSRF check failed: %s %s from %s", request.method, request.path, request.remote_addr)
+            if request.is_json:
+                return jsonify({"error": "Missing or invalid CSRF token (send it in the X-CSRF-Token header)."}), 400
+            return render_error(400, "Please try again",
+                                "This form expired or came from another website. Go back, refresh the page and try again.")
+
+
+# --- SECURITY HEADERS ---
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+
+
+@app.after_request
+def security_headers(response):
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.endpoint != "static":
+        # Pages show live stock and private data: never cache them.
+        response.headers.setdefault("Cache-Control", "no-store")
+    if app.config["SESSION_COOKIE_SECURE"]:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
+# --- ERROR PAGES ---
+
+@app.errorhandler(404)
+def not_found(_error):
+    return render_error(404, "Page not found", "This page doesn't exist. Check the address or use the menu.")
+
+
+@app.errorhandler(405)
+def method_not_allowed(_error):
+    return render_error(405, "Not allowed", "That action isn't available here.")
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return render_error(413, "Too much data", "The form sent too much data.")
+
+
+@app.errorhandler(psycopg2.OperationalError)
+def database_unavailable(error):
+    log.error("Database unavailable: %s", error)
+    return render_error(503, "Database unavailable",
+                        "The database can't be reached right now. Nothing was changed. Please try again in a minute.")
+
+
+@app.errorhandler(500)
+def server_error(error):
+    log.error("Unhandled error on %s %s: %s", request.method, request.path, getattr(error, "original_exception", error))
+    return render_error(500, "Something went wrong", "Nothing was saved. Please try again.")
+
+
+def form_number(name, label, default=None, whole=False, maximum=Decimal("1000000000")):
     """Read a number from the submitted form, or raise a friendly InventoryError."""
     raw = (request.form.get(name) or "").strip()
     if raw == "" and default is not None:
@@ -54,34 +200,83 @@ def form_number(name, label, default=None, whole=False):
         raise inv.InventoryError(f"{label} must be a number.")
     if not value.is_finite() or value < 0:
         raise inv.InventoryError(f"{label} must be 0 or more.")
+    if value > maximum:
+        raise inv.InventoryError(f"{label} is too large.")
     if whole:
         if value != value.to_integral_value():
             raise inv.InventoryError(f"{label} must be a whole number.")
         return int(value)
-    return value
+    return value.quantize(Decimal("0.01"))
 
 
 # --- AUTH ROUTES ---
+# Failed sign-ins are limited per IP address: after 10 failures in 15 minutes,
+# that address must wait. (Kept in memory per worker process.)
+
+MAX_FAILED_LOGINS = 10
+FAILED_LOGIN_WINDOW = 15 * 60
+_failed_logins = defaultdict(deque)
+_failed_logins_lock = threading.Lock()
+
+
+def _recent_failures(ip):
+    now = time.monotonic()
+    with _failed_logins_lock:
+        attempts = _failed_logins[ip]
+        while attempts and now - attempts[0] > FAILED_LOGIN_WINDOW:
+            attempts.popleft()
+        if not attempts:
+            _failed_logins.pop(ip, None)
+            return 0
+        return len(attempts)
+
+
+def _record_failure(ip):
+    with _failed_logins_lock:
+        _failed_logins[ip].append(time.monotonic())
+
+
+def _credentials_match(username, password):
+    if not ADMIN_USER or not ADMIN_PASS:
+        return False
+    # compare_digest takes the same time whether or not the text matches (no timing leaks)
+    user_ok = hmac.compare_digest(username.encode(), ADMIN_USER.encode())
+    pass_ok = hmac.compare_digest(password.encode(), ADMIN_PASS.encode())
+    return user_ok and pass_ok
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        ip = request.remote_addr or "unknown"
+        if _recent_failures(ip) >= MAX_FAILED_LOGINS:
+            log.warning("Login blocked for %s: too many failed attempts", ip)
+            flash("Too many failed sign-in attempts. Please wait 15 minutes and try again.", "error")
+            return render_template("login.html"), 429
+
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "").strip()
 
-        if username == ADMIN_USER and password == ADMIN_PASS:
+        if _credentials_match(username, password):
+            with _failed_logins_lock:
+                _failed_logins.pop(ip, None)
+            session.clear()  # new session on login (prevents session fixation)
+            session.permanent = True  # expires after PERMANENT_SESSION_LIFETIME
             session["logged_in"] = True
-            session["admin_user"] = username
+            session["admin_user"] = ADMIN_USER
+            log.info("Admin signed in from %s", ip)
             return redirect(url_for("dashboard"))
 
+        _record_failure(ip)
+        log.warning("Failed sign-in for %r from %s", username[:50], ip)
         flash("Invalid credentials.", "error")
     return render_template("login.html")
 
 
-@app.route("/logout")
-@login_required
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
+    flash("You have signed out.", "success")
     return redirect(url_for("login"))
 
 
@@ -92,9 +287,11 @@ def logout():
 def dashboard():
     report_date_str = request.args.get("date")
     try:
-        report_date = datetime.strptime(report_date_str, "%Y-%m-%d").date() if report_date_str else date.today()
+        report_date = datetime.strptime(report_date_str, "%Y-%m-%d").date() if report_date_str else inv.today()
     except ValueError:
-        report_date = date.today()
+        report_date = inv.today()
+    # The whole day in the shop's time zone, as a range the database can use its index for.
+    day_start, day_end = inv.day_range(report_date, report_date)
 
     conn = get_db()
     cur = conn.cursor()
@@ -105,8 +302,8 @@ def dashboard():
                 COUNT(id) AS total_transactions,
                 COALESCE(SUM(total_amount), 0) AS total_revenue
             FROM sales
-            WHERE DATE(sold_at) = %s
-        """, (report_date,))
+            WHERE sold_at >= %s AND sold_at < %s
+        """, (day_start, day_end))
         summary = cur.fetchone()
 
         # Breakdown by payment method for the selected day
@@ -116,9 +313,9 @@ def dashboard():
                 COUNT(id) AS tx_count,
                 SUM(total_amount) AS amount
             FROM sales
-            WHERE DATE(sold_at) = %s
+            WHERE sold_at >= %s AND sold_at < %s
             GROUP BY payment_method
-        """, (report_date,))
+        """, (day_start, day_end))
         payment_breakdown = cur.fetchall()
 
         # Detailed sales & sold items for the selected day
@@ -141,9 +338,9 @@ def dashboard():
             JOIN sale_items si ON s.id = si.sale_id
             JOIN products p ON si.product_id = p.id
             LEFT JOIN staff st ON st.id = s.staff_id
-            WHERE DATE(s.sold_at) = %s
+            WHERE s.sold_at >= %s AND s.sold_at < %s
             ORDER BY s.sold_at DESC
-        """, (report_date,))
+        """, (day_start, day_end))
         daily_sales = cur.fetchall()
 
         # Low stock alert items
@@ -194,7 +391,7 @@ def list_products():
     finally:
         cur.close()
         conn.close()
-    return render_template("products.html", products=products)
+    return render_template("products.html", products=products, form_ref=uuid.uuid4())
 
 
 DUPLICATE_SKU_MESSAGE = "That SKU is already used by another product (possibly one that was removed). Choose a different SKU."
@@ -242,9 +439,10 @@ def add_product():
     except psycopg2.IntegrityError:
         conn.rollback()
         flash(DUPLICATE_SKU_MESSAGE, "error")
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        flash(f"Error adding product: {e}", "error")
+        log.exception("Adding a product failed")
+        flash(GENERIC_ERROR, "error")
     finally:
         cur.close()
         conn.close()
@@ -274,9 +472,10 @@ def edit_product(product_id):
     except psycopg2.IntegrityError:
         conn.rollback()
         flash(DUPLICATE_SKU_MESSAGE, "error")
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        flash(f"Error updating product: {e}", "error")
+        log.exception("Updating a product failed")
+        flash(GENERIC_ERROR, "error")
     finally:
         cur.close()
         conn.close()
@@ -291,12 +490,14 @@ def delete_product(product_id):
     cur = conn.cursor()
     try:
         # Soft delete to preserve historical sales & stock movement foreign keys
-        cur.execute("UPDATE products SET is_active = FALSE, updated_at = NOW() WHERE id = %s", (str(product_id),))
+        cur.execute("UPDATE products SET is_active = FALSE, updated_at = NOW() WHERE id = %s AND is_active = TRUE",
+                    (str(product_id),))
         conn.commit()
-        flash("Product removed.", "success")
-    except Exception as e:
+        flash("Product removed." if cur.rowcount else "That product was already removed.", "success")
+    except Exception:
         conn.rollback()
-        flash(f"Error deleting product: {e}", "error")
+        log.exception("Removing a product failed")
+        flash(GENERIC_ERROR, "error")
     finally:
         cur.close()
         conn.close()
@@ -322,18 +523,24 @@ def stock_move():
             reason=request.form.get("reason", ""),
             reference=request.form.get("reference_code", ""),
             source="web",
+            client_ref=request.form.get("client_ref"),
         )
         conn.commit()
         label = inv.MOVEMENT_LABELS[result["movement_type"]]
         flash(f"{label} saved: {result['name']} {result['before']} → {result['after']}.", "success")
+    except inv.AlreadyRecorded as e:
+        conn.rollback()
+        result = None
+        flash(str(e), "success")
     except inv.InventoryError as e:
         conn.rollback()
         result = None
         flash(f"Stock not updated: {e}", "error")
-    except Exception as e:
+    except Exception:
         conn.rollback()
         result = None
-        flash(f"Stock update failed: {e}", "error")
+        log.exception("Stock change failed")
+        flash(GENERIC_ERROR, "error")
     finally:
         cur.close()
         conn.close()
@@ -378,12 +585,16 @@ def create_sale():
         finally:
             cur.close()
             conn.close()
-        return render_template("new_sale.html", products=products)
+        return render_template("new_sale.html", products=products, form_ref=uuid.uuid4())
 
     # Accepts JSON ({"items": [{"product_id", "quantity"}], ...}) or the form (product_id[] + quantity[])
-    data = request.get_json(silent=True) or request.form
+    data = request.get_json(silent=True) if request.is_json else request.form
+    if not isinstance(data, dict) and not hasattr(data, "getlist"):
+        return jsonify({"error": "Send a JSON object."}), 400
     if request.is_json:
-        items = data.get("items", [])
+        items = data.get("items")
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            return jsonify({"error": "items must be a list of {product_id, quantity}."}), 400
     else:
         items = [{"product_id": pid, "quantity": q or 0}
                  for pid, q in zip(request.form.getlist("product_id[]"), request.form.getlist("quantity[]"))]
@@ -397,14 +608,27 @@ def create_sale():
             tx_ref=data.get("tx_ref"),
             receipt_number=data.get("receipt_number"),
             source="web",
+            client_ref=data.get("client_ref"),
         )
         conn.commit()
-    except Exception as e:
+    except inv.AlreadyRecorded as e:
         conn.rollback()
-        message = str(e) if isinstance(e, inv.InventoryError) else f"Sale failed: {e}"
         if request.is_json:
-            return jsonify({"error": message}), 400
-        flash(f"Sale not recorded: {message}" if isinstance(e, inv.InventoryError) else message, "error")
+            return jsonify({"message": str(e)}), 200
+        flash(str(e), "success")
+        return redirect(url_for("dashboard"))
+    except inv.InventoryError as e:
+        conn.rollback()
+        if request.is_json:
+            return jsonify({"error": str(e)}), 400
+        flash(f"Sale not recorded: {e}", "error")
+        return redirect(url_for("create_sale"))
+    except Exception:
+        conn.rollback()
+        log.exception("Recording a sale failed")
+        if request.is_json:
+            return jsonify({"error": GENERIC_ERROR}), 500
+        flash(GENERIC_ERROR, "error")
         return redirect(url_for("create_sale"))
     finally:
         cur.close()
@@ -451,9 +675,10 @@ def _staff_action(action, success_message):
     except inv.InventoryError as e:
         conn.rollback()
         flash(str(e), "error")
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        flash(f"Could not save: {e}", "error")
+        log.exception("Saving a user failed")
+        flash(GENERIC_ERROR, "error")
     finally:
         cur.close()
         conn.close()
@@ -520,7 +745,7 @@ def reports():
     finally:
         cur.close()
         conn.close()
-    today = date.today()
+    today = inv.today()
     quick_ranges = [  # (label, start date); each ends today
         ("Today", today),
         ("Last 7 days", today - timedelta(days=6)),
@@ -542,16 +767,22 @@ def export_report():
         cur.close()
         conn.close()
 
+    def cell(value):
+        # Stop spreadsheet apps from running text such as "=HYPERLINK(...)" as a formula.
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["Date", "Time", "Receipt", "Product", "SKU", "Quantity", "Unit price", "Line total",
                      "Payment", "Transaction ref", "Sold by", "Via"])
     for r in rows:
+        sold_at = inv.to_local(r["sold_at"])
         writer.writerow([
-            r["sold_at"].strftime("%Y-%m-%d"), r["sold_at"].strftime("%H:%M"), r["receipt_number"],
-            r["product_name"], r["sku"], r["quantity"], f"{r['unit_price']:.2f}", f"{r['line_total']:.2f}",
-            inv.PAYMENT_METHODS.get(r["payment_method"], r["payment_method"]), r["tx_ref"] or "",
-            r["sold_by"], "Telegram" if r["source"] == "telegram" else "Web",
+            sold_at.strftime("%Y-%m-%d"), sold_at.strftime("%H:%M"), cell(r["receipt_number"]),
+            cell(r["product_name"]), cell(r["sku"]), r["quantity"], f"{r['unit_price']:.2f}", f"{r['line_total']:.2f}",
+            inv.PAYMENT_METHODS.get(r["payment_method"], r["payment_method"]), cell(r["tx_ref"]),
+            cell(r["sold_by"]), "Telegram" if r["source"] == "telegram" else "Web",
         ])
     filename = f"sales-{start.isoformat()}-to-{end.isoformat()}.csv"
     return Response(
@@ -562,4 +793,6 @@ def export_report():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # Local use only. In production run: gunicorn app:app
+    # Never enable debug on a server: the debugger lets visitors run code.
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1")

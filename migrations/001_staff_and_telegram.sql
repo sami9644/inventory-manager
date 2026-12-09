@@ -1,8 +1,12 @@
--- Migration 001: staff (users) with Telegram linking, and "who did it" tracking.
+-- Migration 001: staff (users) with Telegram linking, "who did it" tracking,
+-- double-submit protection and extra integrity checks.
 --
--- Run ONCE on the existing Supabase database (SQL Editor → paste → Run).
--- It only adds a table and columns; it does not change or delete existing data,
--- and it is safe to run again.
+-- Run ONCE on the existing Supabase database (SQL Editor: paste, then Run).
+-- It only adds a table, columns and checks; it does not change or delete
+-- existing data, and it is safe to run again. It runs as one transaction:
+-- if any step fails, nothing is changed.
+
+BEGIN;
 
 -- Staff who use the Telegram bot. The admin manages them on the Users page.
 CREATE TABLE IF NOT EXISTS staff (
@@ -26,5 +30,28 @@ ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS source VARCHAR(16) NOT NULL
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS staff_id UUID REFERENCES staff(id) ON DELETE SET NULL;
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS source VARCHAR(16) NOT NULL DEFAULT 'web';
 
+-- One-time ID sent with each web form, so a double click or refresh is saved only once.
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS client_ref UUID UNIQUE;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS client_ref UUID UNIQUE;
+
 CREATE INDEX IF NOT EXISTS idx_stock_movements_staff_id ON stock_movements(staff_id);
 CREATE INDEX IF NOT EXISTS idx_sales_staff_id ON sales(staff_id);
+
+-- Integrity checks the database enforces itself (a last line of defence):
+--   every stock change must add up, and source must be web or telegram.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_math_check') THEN
+        ALTER TABLE stock_movements
+            ADD CONSTRAINT stock_movements_math_check CHECK (stock_after = stock_before + quantity_delta);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_source_check') THEN
+        ALTER TABLE stock_movements
+            ADD CONSTRAINT stock_movements_source_check CHECK (source IN ('web', 'telegram'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sales_source_check') THEN
+        ALTER TABLE sales ADD CONSTRAINT sales_source_check CHECK (source IN ('web', 'telegram'));
+    END IF;
+END $$;
+
+COMMIT;

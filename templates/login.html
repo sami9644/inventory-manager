@@ -22,6 +22,7 @@
        While APP_CONFIG.useMockApi is true, login.js handles the submit instead. #}
     <form id="login-form" class="form" method="post" action="{{ url_for('login') }}"
           data-success-url="{{ url_for('dashboard') }}">
+      {{ csrf_field() }}
       <div class="flash flash--error" id="login-alert" role="alert" hidden></div>
 
       <div class="field">

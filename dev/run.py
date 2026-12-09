@@ -19,6 +19,8 @@ PORT = int(os.getenv("DEV_PORT", "5001"))
 os.environ["DATABASE_URL"] = os.getenv("DEV_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5433/postgres?sslmode=disable")
 os.environ["admin_user"] = "admin"
 os.environ["admin_pass"] = "admin123"
+# Development mode: allows the simple practice login and plain http://127.0.0.1.
+os.environ["APP_ENV"] = "development"
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
