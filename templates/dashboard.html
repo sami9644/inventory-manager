@@ -1,0 +1,161 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{% block title %}Dashboard · Inventory Manager{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/dashboard.css') }}">
+{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <p class="page-intro" id="greeting">Daily sales &amp; stock overview for {{ report_date.strftime('%b %d, %Y') }}.</p>
+  <form method="get" action="{{ url_for('dashboard') }}" class="date-filter">
+    <label for="report-date">Date</label>
+    <input id="report-date" type="date" name="date" value="{{ report_date.isoformat() }}">
+    <button type="submit">Filter</button>
+  </form>
+</header>
+
+<section class="stat-grid" aria-label="Daily sales and stock summary">
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("tag") }}</span>
+    <span class="stat-card__label">Transactions</span>
+    <strong class="stat-card__value">{{ summary.total_transactions or 0 }}</strong>
+    <span class="stat-card__hint">Sales on {{ report_date.strftime('%b %d') }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("box") }}</span>
+    <span class="stat-card__label">Revenue</span>
+    <strong class="stat-card__value">{{ "%.2f"|format(summary.total_revenue or 0) }}</strong>
+    <span class="stat-card__hint">Total collected</span>
+  </div>
+  <a class="stat-card stat-card--warning" href="{{ url_for('list_products') }}">
+    <span class="stat-card__icon">{{ icon("alert") }}</span>
+    <span class="stat-card__label">Low / out of stock</span>
+    <strong class="stat-card__value">{{ low_stock|length }}</strong>
+    <span class="stat-card__hint">At or below reorder level</span>
+  </a>
+  <a class="stat-card" href="{{ url_for('create_sale') }}">
+    <span class="stat-card__icon">{{ icon("arrow-out") }}</span>
+    <span class="stat-card__label">New sale</span>
+    <strong class="stat-card__value">+</strong>
+    <span class="stat-card__hint">Record checkout</span>
+  </a>
+</section>
+
+<div class="dash-grid">
+  <section class="panel" aria-labelledby="payments-heading">
+    <header class="panel__header">
+      <h2 id="payments-heading">Payment breakdown</h2>
+    </header>
+    {% if payment_breakdown %}
+      <ul class="list">
+        {% for row in payment_breakdown %}
+          <li class="list__item">
+            <div>
+              <strong>{{ payment_methods.get(row.payment_method, row.payment_method) }}</strong>
+              <span class="list__meta">{{ row.tx_count }} tx</span>
+            </div>
+            <strong>{{ "%.2f"|format(row.amount or 0) }}</strong>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">No payments recorded for this date.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="attention-heading">
+    <header class="panel__header">
+      <h2 id="attention-heading">Needs restocking</h2>
+      <a class="link" href="{{ url_for('list_products') }}">View products</a>
+    </header>
+    {% if low_stock %}
+      <ul class="list" id="attention-list">
+        {% for item in low_stock %}
+          <li class="list__item">
+            <div>
+              <strong>{{ item.name }}</strong>
+              {% if item.sku %}<span class="list__meta">({{ item.sku }})</span>{% endif %}
+            </div>
+            <span class="badge {% if item.current_stock == 0 %}badge--danger{% else %}badge--warning{% endif %}">
+              {{ item.current_stock }} / {{ item.reorder_level }} min
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">All active products are above reorder level.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel panel--wide" aria-labelledby="activity-heading">
+    <header class="panel__header">
+      <h2 id="activity-heading">Sold items</h2>
+      <a class="link" href="{{ url_for('stock_history') }}">Stock history</a>
+    </header>
+    {% if daily_sales %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Receipt</th>
+              <th>Product</th>
+              <th>Qty</th>
+              <th>Unit price</th>
+              <th>Line total</th>
+              <th>Payment</th>
+              <th>Sold by</th>
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sale in daily_sales %}
+              <tr>
+                <td>{{ sale.receipt_number }}</td>
+                <td>{{ sale.product_name }}{% if sale.sku %} ({{ sale.sku }}){% endif %}</td>
+                <td>{{ sale.quantity }}</td>
+                <td>{{ "%.2f"|format(sale.unit_price or 0) }}</td>
+                <td>{{ "%.2f"|format(sale.line_total or 0) }}</td>
+                <td>{{ payment_methods.get(sale.payment_method, sale.payment_method) }}{% if sale.tx_ref %} · {{ sale.tx_ref }}{% endif %}</td>
+                <td class="nowrap">{{ sale.sold_by }}{% if sale.source == "telegram" %} <span class="badge badge--info">Telegram</span>{% endif %}</td>
+                <td>{{ (sale.sold_at | local).strftime('%H:%M') if sale.sold_at else '' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="panel__note">No sales recorded for {{ report_date.isoformat() }}.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel panel--wide" aria-labelledby="recent-heading">
+    <header class="panel__header">
+      <h2 id="recent-heading">Latest stock activity</h2>
+      <a class="link" href="{{ url_for('stock_history') }}">See all</a>
+    </header>
+    {% if recent_activity %}
+      <ul class="list">
+        {% for m in recent_activity %}
+          <li class="list__item">
+            <div>
+              <strong>{{ m.done_by }}</strong>
+              {% if m.movement_type == "STOCK_IN" %}added <strong>{{ m.quantity_delta }}</strong>
+              {% elif m.movement_type == "STOCK_OUT" %}{{ "sold" if m.reason == "Item sold" else "removed" }} <strong>{{ -m.quantity_delta }}</strong>
+              {% else %}counted, {{ "+" if m.quantity_delta > 0 else "−" }}{{ m.quantity_delta | abs }}{% endif %}
+              · {{ m.product_name }}
+              <span class="list__meta">now {{ m.stock_after }}{% if m.source == "telegram" %} · via Telegram{% endif %}</span>
+            </div>
+            <time class="list__meta nowrap" datetime="{{ m.created_at.isoformat() }}">{{ (m.created_at | local).strftime('%b %d, %H:%M') }}</time>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">No stock activity yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{# Renders messages sent by flash(message, category) in app.py.
+   Categories used by the backend: "error", "success". #}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="flash-list">
+      {% for category, message in messages %}
+        <div class="flash flash--{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}

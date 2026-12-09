@@ -1,150 +1,200 @@
 # Single-Shop Inventory & Sales Manager
 
-A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sale (POS) management application designed for single-shop retail operations. It tracks product catalogs, real-time stock levels, stock-in/stock-out audit trails, itemized sales with payment references, and daily sales reports.
+A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sale (POS) application for a single shop. The **admin** manages everything on the website; **staff** check stock, receive goods, take stock out, count stock and record sales from a **Telegram bot**. Both use the same rules and the same database, so every change shows up everywhere immediately.
+
+## How it works
+
+| Who | Where | What they do |
+| :--- | :--- | :--- |
+| Admin (owner) | Website | Products, prices, stock in/out/count, sales, stock history, reports, managing staff |
+| Staff | Telegram bot | 📦 Check stock · ⚠️ Low stock · ➕ Stock in · ➖ Stock out · 🔢 Count · 🛒 Sale |
+
+* **Adding staff:** the admin adds a person on the **Users** page and sends them the invite link shown there. They open it in Telegram and tap **Start**; their account is then connected (each link works once).
+* **Stock count:** enter the number counted on the shelf; the system records the difference.
+* **Who did what:** every stock change and sale records the person and whether it came from the website or Telegram (Stock history, Dashboard, Reports).
+* **Low-stock alerts:** staff with alerts switched on get a Telegram message when a product reaches its reorder level.
 
 ## Features
 
 * **Admin Authentication:** Session-based admin login backed by environment credentials (`admin_user`, `admin_pass`) and protected via a `@login_required` decorator.
-* **Single-Shop Architecture:** Streamlined schema and routes tailored to one retail shop without multi-tenant overhead.
-* **UUID Primary Keys:** Universally unique identifiers (`UUID`) generated via `gen_random_uuid()` across all tables.
 * **Product Catalog & CRUD:** Add, edit, list, and soft-delete products (`is_active = FALSE`) while preserving historical sales and stock logs.
-* **Atomic Stock Movements:** Record `STOCK_IN`, `STOCK_OUT`, and `ADJUSTMENT` operations using row-level database locks (`FOR UPDATE`) and full `stock_before` / `stock_after` audit trails.
-* **POS Checkout (Form & JSON):** Record multi-item sales with `receipt_number`, `payment_method`, `tx_ref`, and `sold_at` timestamps while automatically deducting inventory and logging `STOCK_OUT` movements.
-* **Daily Sales Reporting:** Filter sales summaries, payment method breakdowns, itemized transactions, and low-stock alerts by date (defaulting to the current date).
+* **Atomic Stock Movements:** `STOCK_IN`, `STOCK_OUT` and `ADJUSTMENT` (stock count) using row-level locks (`FOR UPDATE`) and full `stock_before` / `stock_after` audit trails.
+* **POS Checkout (Form, JSON & Telegram):** Multi-item sales with `receipt_number`, `payment_method`, `tx_ref`, automatically deducting stock and logging `STOCK_OUT` movements.
+* **Telegram Bot:** Button-driven bot for staff with invite-link onboarding, confirmations before every change, and low-stock alerts.
+* **Users:** Add, edit, deactivate staff; create new invite links.
+* **Reports:** Sales by day, payment methods, best sellers, activity per person, stock movement summary, low stock; CSV export.
 
 ## Tech Stack
 
 * **Backend:** Python 3, Flask
 * **Database:** PostgreSQL 13+ / Supabase (via `psycopg2-binary` with `RealDictCursor`)
+* **Telegram:** Bot API over HTTPS (standard library only, no extra package)
 * **Configuration:** `python-dotenv`
-* **frontend** `html5 css js`
+* **Frontend:** HTML5 (Jinja2 templates), CSS, JavaScript
 
 ## Project Structure
 
 ```text
 .
-├── api/                    # Backend (Flask)
-│   ├── app.py              # Flask application, auth, CRUD, stock & sales routes
-│   ├── requirements.txt    # Python dependencies
-│   └── schema.sql          # PostgreSQL database tables and indexes
-├── web/                    # Frontend (served by Flask)
-│   ├── preview.py          # Dev-only server to view pages without the backend
-│   ├── templates/          # Jinja2 HTML templates
-│   │   ├── base.html       # Page skeleton shared by every page
-│   │   ├── layouts/
-│   │   │   └── app.html    # Sidebar + top bar for signed-in pages
-│   │   ├── partials/       # Reusable fragments (flash messages, icons)
-│   │   ├── login.html
-│   │   └── dashboard.html  # (products, inventory, users, reports, telegram to come)
-│   └── static/
-│       ├── css/
-│       │   ├── main.css    # Colors, typography, forms, buttons, cards, badges
-│       │   ├── layout.css  # Sidebar + top bar
-│       │   └── pages/      # One stylesheet per page
-│       ├── js/
-│       │   ├── core/       # Shared by every page: config, store, api, ui, app-shell
-│       │   ├── mock/       # Sample data (removed once the real API is connected)
-│       │   └── pages/      # One script per page
-│       └── images/
-├── .env                    # Environment variables — not committed (see .gitignore)
-└── README.md               # Project documentation
+├── app.py              # Flask website: routes for every page
+├── inventory.py        # Shared rules for stock, sales, staff and reports (used by app.py AND bot.py)
+├── bot.py              # Telegram bot for staff (run: python bot.py)
+├── telegram_api.py     # Small Telegram Bot API client
+├── schema.sql          # Original tables and indexes
+├── migrations/         # Database changes to run after schema.sql, in order
+├── templates/          # Jinja2 pages (dashboard, products, stock history, new sale, users, reports…)
+├── static/             # CSS, JavaScript, images
+├── dev/                # Local practice database + sample data (development only)
+├── .env.example        # Settings to copy into .env
+└── requirements.txt
 ```
-
-Flask is pointed at the frontend in `api/app.py`:
-
-```python
-app = Flask(__name__, template_folder="../web/templates", static_folder="../web/static")
-```
-
-## Frontend Preview (no backend needed)
-
-The frontend in `web/` runs on mock data, so it can be developed and reviewed without the database or `api/app.py`:
-
-```bash
-pip install flask
-python web/preview.py
-```
-
-Open `http://127.0.0.1:5001/login` (not the `.html` file itself) and sign in with `admin` / `admin123`.
-
-* `web/preview.py` only displays the templates; it has no backend logic and is not deployed.
-* All sample data lives in `web/static/js/mock/mock-data.js`. Pages read and change it only through `web/static/js/core/api.js`, the single file to switch to real Flask API calls later (set `useMockApi: false` in `web/static/js/core/config.js`).
-* Changes made in the demo are saved in the browser. To start over, run `Store.reset()` in the browser console.
 
 ## Database Schema Overview
 
-1. **`products`**: Stores SKU, name, description, `unit_price`, `cost_price`, `current_stock`, `reorder_level`, and `is_active`.
-2. **`stock_movements`**: Immutable ledger of all `STOCK_IN`, `STOCK_OUT`, and `ADJUSTMENT` events with `quantity_delta`, `stock_before`, `stock_after`, `reason`, and `reference_code`.
-3. **`sales`**: Transaction-level header storing `receipt_number`, `payment_method` (`CASH`, `CARD`, `MOBILE_MONEY`, `BANK_TRANSFER`, `OTHER`), `tx_ref`, `total_amount`, and `sold_at`.
-4. **`sale_items`**: Line-item details for each sale (`sale_id`, `product_id`, `quantity`, `unit_price`, and auto-calculated `line_total`).
+1. **`products`**: SKU, name, description, `unit_price`, `cost_price`, `current_stock`, `reorder_level`, `is_active`.
+2. **`stock_movements`**: Ledger of every `STOCK_IN`, `STOCK_OUT` and `ADJUSTMENT` with `quantity_delta`, `stock_before`, `stock_after`, `reason`, `reference_code`, plus `staff_id` and `source` (`web` / `telegram`).
+3. **`sales`**: `receipt_number`, `payment_method` (`CASH`, `CARD`, `MOBILE_MONEY`, `BANK_TRANSFER`, `OTHER`), `tx_ref`, `total_amount`, `sold_at`, plus `staff_id` and `source`.
+4. **`sale_items`**: Line items (`sale_id`, `product_id`, `quantity`, `unit_price`, generated `line_total`).
+5. **`staff`**: People who use the bot: name, phone, `is_active`, `low_stock_alerts`, Telegram link (`telegram_user_id`, `invite_code`). Added by `migrations/001_staff_and_telegram.sql`.
+
+`staff_id` is empty for actions the admin takes on the website.
 
 ## Setup & Installation
 
 ### 1. Install Python Dependencies
 
 ```bash
-pip install -r api/requirements.txt
+pip install -r requirements.txt
 ```
 
 ### 2. Configure Environment Variables
 
-Create a `.env` file in the project root:
+Copy `.env.example` to `.env` and fill it in (every setting is explained there):
 
 ```env
 DATABASE_URL=postgresql://postgres.[your-project-ref]:[your-password]@aws-0-[region].pooler.supabase.com:6543/postgres
 admin_user=admin
-admin_pass=your_strong_password
-SECRET_KEY=your_random_flask_secret_key
+admin_pass=a-strong-password           # 8+ characters, not "admin"/"admin123"/"password"
+SECRET_KEY=...                         # python -c "import secrets; print(secrets.token_hex(32))"
+APP_TIMEZONE=Africa/Addis_Ababa        # the shop's time zone (default UTC)
+APP_ENV=production                     # use "development" only on your own computer
+TRUST_PROXY=1                          # when hosted behind a proxy (Render, Railway, Nginx)
+TELEGRAM_BOT_TOKEN=123456789:AA...     # from @BotFather
+TELEGRAM_BOT_USERNAME=your_shop_bot    # the bot's username, without @
 ```
+
+**The website refuses to start in production** if `SECRET_KEY` is missing, `admin_pass` is weak, or `DATABASE_URL` is missing; the error says exactly what to fix.
 
 ### 3. Apply the Database Schema
 
-Run `schema.sql` against your Supabase SQL Editor or local PostgreSQL database:
+**Existing database (already has products/sales):** run only the migration, once, in the Supabase SQL Editor:
 
 ```bash
-psql "$DATABASE_URL" -f api/schema.sql
+psql "$DATABASE_URL" -f migrations/001_staff_and_telegram.sql
 ```
 
-### 4. Run the Application
+**New database:** run `schema.sql`, then every file in `migrations/` in order.
+
+The migration adds the `staff` table, `staff_id` / `source` / `client_ref` columns on `stock_movements` and `sales`, and database checks (every stock change must add up; `source` is `web` or `telegram`). It doesn't change existing data, runs as one transaction (all or nothing) and is safe to run twice.
+
+### 4. Create the Telegram Bot (once)
+
+1. In Telegram, open **@BotFather** and send `/newbot`.
+2. Choose a name (e.g. *Shop Inventory*) and a username ending in `bot` (e.g. `myshop_inventory_bot`).
+3. Copy the token it gives you into `.env` as `TELEGRAM_BOT_TOKEN`, and the username as `TELEGRAM_BOT_USERNAME`.
+
+### 5. Run the Website and the Bot
+
+Run both, each in its own terminal:
 
 ```bash
-python api/app.py
+python app.py     # website at http://127.0.0.1:5000
+python bot.py     # Telegram bot (keep it running)
 ```
 
-For production with gunicorn:
+In production run the website with `gunicorn app:app` and keep `python bot.py` running as a background worker (e.g. a Render/Railway "worker" service or a systemd service). Only run **one** copy of the bot. Never run `app.py` with `FLASK_DEBUG=1` on a server.
+
+## Production Checklist
+
+- [ ] HTTPS in front of the site (login cookies are only sent over HTTPS in production).
+- [ ] Strong `admin_pass` and a random `SECRET_KEY` in `.env`; `.env` is **not** committed to git.
+- [ ] `APP_TIMEZONE` set to the shop's time zone, `TRUST_PROXY=1` if behind a proxy.
+- [ ] Migration `001_staff_and_telegram.sql` applied.
+- [ ] Website (`gunicorn app:app`) and exactly one bot (`python bot.py`) running.
+- [ ] Supabase backups enabled (Project Settings → Database → Backups).
+
+### Built-in protection
+
+| Area | What the app does |
+| :--- | :--- |
+| Sign-in | Constant-time password check; 10 failed attempts per IP in 15 minutes, then a 15-minute wait; new session at login; sessions expire after 12 hours |
+| Cookies | `HttpOnly`, `SameSite=Lax`, `Secure` in production |
+| Forms | CSRF token on every form (JSON API: send it in the `X-CSRF-Token` header); sign-out is a POST |
+| Pages | Content-Security-Policy, no framing (clickjacking), `nosniff`, private pages not cached |
+| Stock | Row locks in a fixed order (no overselling, no deadlocks); database checks that every change adds up and stock never goes negative |
+| Double submits | Each sale / stock form carries a one-time ID; sending it twice saves it once |
+| Telegram | Only linked, active staff; one-time invite links; confirmation before every change; a re-sent update after a restart can't save twice |
+| Errors | Friendly pages (404, expired form, database unavailable, unexpected error); details go to the server log, never to the page |
+| Exports | CSV cells starting with `=`, `+`, `-`, `@` are neutralised so spreadsheets don't run them as formulas |
+
+### Known limits (by design, to keep things simple)
+
+- The Products and New sale pages list every product on one page: comfortable up to roughly 1,500 products. A larger catalogue would need server-side search and paging on those two pages.
+- Failed sign-in counts are kept in memory per worker process, so with several gunicorn workers the limit applies per worker.
+- Bot conversations are kept in memory: if the bot restarts, someone in the middle of an action simply starts it again.
+
+## Trying It Locally With Practice Data
+
+`dev/` contains a local PostgreSQL (PGlite, runs in Node.js) and two weeks of sample sales, so you can try everything without touching Supabase.
 
 ```bash
-gunicorn --chdir api app:app
+# Terminal 1 – practice database (needs Node.js)
+cd dev
+npm install        # first time only
+npm run db
+
+# Terminal 2 – from the project root
+python dev/setup_db.py   # creates tables + sample data (erases the practice data)
+python dev/run.py        # website at http://127.0.0.1:5001  ·  admin / admin123
+python dev/run.py bot    # optional: the bot, using the practice data (needs the token in .env)
 ```
 
-The server starts in debug mode at `http://127.0.0.1:5000`.
+`dev/run.py` and `dev/setup_db.py` refuse to run against anything except the local practice database.
 
 ## Application Routes
 
-All routes except `/login` require an authenticated admin session (`@login_required`).
+All routes except `/login` require an authenticated admin session (`@login_required`). Every `POST` needs the CSRF token (form field `csrf_token`, or header `X-CSRF-Token` for JSON).
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
 | `GET`, `POST` | `/login` | Admin login using `.env` (`admin_user` & `admin_pass`). |
-| `GET` | `/logout` | Clears the active admin session. |
-| `GET` | `/` | Daily sales report & dashboard (`?date=YYYY-MM-DD`, defaults to today), payment breakdown, and low-stock alerts. |
-| `GET` | `/products` | Lists all active products in the shop. |
-| `POST` | `/products/add` | Creates a product and logs an initial `STOCK_IN` movement if `current_stock > 0`. |
-| `POST` | `/products/<uuid:product_id>/edit` | Updates product details, pricing, and reorder threshold. |
-| `POST` | `/products/<uuid:product_id>/delete` | Soft-deletes a product (`is_active = FALSE`). |
-| `POST` | `/stock/move` | Records `STOCK_IN`, `STOCK_OUT`, or `ADJUSTMENT` with row locking (`FOR UPDATE`). |
-| `GET` | `/stock/history` | Displays the latest 200 stock movements across all products. |
-| `GET`, `POST` | `/sales/new` | Renders checkout or records a multi-item sale (supports both HTML form arrays and JSON). |
+| `POST` | `/logout` | Signs out (needs the CSRF token). |
+| `GET` | `/` | Dashboard for a day (`?date=YYYY-MM-DD`): sales, payments, low stock, latest stock activity. |
+| `GET` | `/products` | Active products. |
+| `POST` | `/products/add` | Creates a product; opening stock is logged as a `STOCK_IN`. |
+| `POST` | `/products/<uuid:product_id>/edit` | Updates details, prices and reorder level. |
+| `POST` | `/products/<uuid:product_id>/delete` | Soft-deletes a product. |
+| `POST` | `/stock/move` | `STOCK_IN` / `STOCK_OUT` (`quantity` = amount) or `ADJUSTMENT` (`quantity` = amount counted). |
+| `GET` | `/stock/history` | Latest 200 stock movements, with who and where. |
+| `GET`, `POST` | `/sales/new` | Checkout page, or records a sale (form arrays or JSON). |
+| `GET` | `/users` | Staff list with Telegram status and invite links. |
+| `POST` | `/users/add` | Adds a staff member and creates their invite link. |
+| `POST` | `/users/<uuid:staff_id>/edit` | Updates name, phone and low-stock alerts. |
+| `POST` | `/users/<uuid:staff_id>/status` | Activates (`active=1`) or deactivates (`active=0`). |
+| `POST` | `/users/<uuid:staff_id>/reset-link` | Disconnects their Telegram and creates a new invite link. |
+| `GET` | `/reports` | Report for a date range (`?from=YYYY-MM-DD&to=YYYY-MM-DD`, default last 7 days). |
+| `GET` | `/reports/export` | Sales lines for the range as CSV. |
 
 ## API Checkout Payload Example (`POST /sales/new`)
 
-In addition to standard HTML form submissions (`product_id[]` and `quantity[]`), `/sales/new` accepts `application/json` requests:
+In addition to standard HTML form submissions (`product_id[]` and `quantity[]`), `/sales/new` accepts `application/json` requests from a signed-in session, with the `X-CSRF-Token` header. The optional `client_ref` (a UUID) makes retries safe: the same `client_ref` is only recorded once.
 
 ```json
 {
   "payment_method": "MOBILE_MONEY",
   "tx_ref": "TXN-20261126-8841",
   "receipt_number": "RCP-20261126-001",
+  "client_ref": "0b1f6c1e-6a0f-4a34-9d3e-0c8f3f2a9b10",
   "items": [
     {
       "product_id": "550e8400-e29b-41d4-a716-446655440000",

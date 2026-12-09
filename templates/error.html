@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{# Friendly error page (404, CSRF failure, database unavailable, unexpected error).
+   Rendered by render_error() in app.py with: title, message, status. #}
+
+{% block title %}{{ title }} · Inventory Manager{% endblock %}
+{% block body_class %}page-auth{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/login.css') }}">
+{% endblock %}
+
+{% block body %}
+<main class="auth">
+  <section class="auth-card" aria-labelledby="error-heading">
+    <header class="auth-card__header">
+      <img class="auth-card__logo" src="{{ url_for('static', filename='images/logo.svg') }}" alt="" width="48" height="48">
+      <h1 id="error-heading">{{ title }}</h1>
+      <p class="muted">{{ message }}</p>
+    </header>
+    <a class="btn btn--primary btn--block" href="{{ url_for('dashboard') }}">Go to the dashboard</a>
+  </section>
+</main>
+{% endblock %}

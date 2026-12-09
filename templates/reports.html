@@ -1,0 +1,211 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{# Rendered by reports() in app.py with: report (see inventory.build_report), today. #}
+
+{% set r = report %}
+{% set fmt = "%Y-%m-%d" %}
+
+{% block title %}Reports · Inventory Manager{% endblock %}
+{% block page_title %}Reports{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/reports.css') }}">
+{% endblock %}
+
+{% block page_actions %}
+<a class="btn btn--secondary btn--sm" href="{{ url_for('export_report', **{'from': r.start.strftime(fmt), 'to': r.end.strftime(fmt)}) }}">{{ icon("download", 18) }}Export sales (CSV)</a>
+{% endblock %}
+
+{% block content %}
+{# ---------- Date range ---------- #}
+<form class="panel report-filter" method="get" action="{{ url_for('reports') }}">
+  <div class="field">
+    <label for="from">From</label>
+    <input id="from" name="from" type="date" value="{{ r.start.strftime(fmt) }}" max="{{ today.strftime(fmt) }}">
+  </div>
+  <div class="field">
+    <label for="to">To</label>
+    <input id="to" name="to" type="date" value="{{ r.end.strftime(fmt) }}" max="{{ today.strftime(fmt) }}">
+  </div>
+  <button type="submit" class="btn btn--primary btn--sm">Show report</button>
+  <nav class="quick-ranges" aria-label="Quick date ranges">
+    {% for label, start in quick_ranges %}
+      {% set active = r.start == start and r.end == today %}
+      <a class="chip{{ ' is-active' if active }}" href="{{ url_for('reports', **{'from': start.strftime(fmt), 'to': today.strftime(fmt)}) }}"{{ ' aria-current="true"' | safe if active }}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</form>
+
+<p class="page-intro">
+  {% if r.start == r.end %}{{ r.start.strftime('%A, %b %d, %Y') }}{% else %}{{ r.start.strftime('%b %d, %Y') }} – {{ r.end.strftime('%b %d, %Y') }}{% endif %}
+  · includes sales and stock changes from the website and Telegram.
+</p>
+
+{# ---------- Totals ---------- #}
+<section class="stat-grid" aria-label="Totals">
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("chart") }}</span>
+    <span class="stat-card__label">Revenue</span>
+    <strong class="stat-card__value">{{ "{:,.2f}".format(r.summary.revenue) }}</strong>
+    <span class="stat-card__hint">Total of all sales</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("cart") }}</span>
+    <span class="stat-card__label">Sales</span>
+    <strong class="stat-card__value">{{ r.summary.sales_count }}</strong>
+    <span class="stat-card__hint">Average {{ "{:,.2f}".format(r.summary.average_sale) }} per sale</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("box") }}</span>
+    <span class="stat-card__label">Items sold</span>
+    <strong class="stat-card__value">{{ r.summary.items_sold }}</strong>
+    <span class="stat-card__hint">Units across all products</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-card__icon">{{ icon("tag") }}</span>
+    <span class="stat-card__label">Gross profit</span>
+    <strong class="stat-card__value">{{ "{:,.2f}".format(r.summary.gross_profit) }}</strong>
+    <span class="stat-card__hint">Selling price minus cost price</span>
+  </div>
+</section>
+
+<div class="report-grid">
+  {# ---------- Sales by day ---------- #}
+  <section class="panel panel--table" aria-labelledby="days-heading">
+    <header class="panel__header panel__header--padded"><h2 id="days-heading">Sales by day</h2></header>
+    {% if r.by_day %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Date</th><th class="num">Sales</th><th class="num">Revenue</th></tr></thead>
+          <tbody>
+            {% for d in r.by_day %}
+              <tr><td>{{ d.day.strftime('%a, %b %d') }}</td><td class="num">{{ d.sales_count }}</td><td class="num">{{ "{:,.2f}".format(d.revenue) }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No sales in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------- Payment methods ---------- #}
+  <section class="panel" aria-labelledby="pay-heading">
+    <header class="panel__header"><h2 id="pay-heading">Payment methods</h2></header>
+    {% if r.by_payment %}
+      <ul class="list">
+        {% for p in r.by_payment %}
+          {% set share = (p.revenue / r.summary.revenue * 100) if r.summary.revenue else 0 %}
+          <li class="bar-row">
+            <div class="bar-row__label">
+              <strong>{{ payment_methods.get(p.payment_method, p.payment_method) }}</strong>
+              <span class="list__meta">{{ p.sales_count }} sale{{ "s" if p.sales_count != 1 }}</span>
+            </div>
+            <span class="bar-row__value">{{ "{:,.2f}".format(p.revenue) }}</span>
+            <span class="bar" aria-hidden="true"><span style="width: {{ '%.1f' | format(share) }}%"></span></span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">No sales in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------- Best sellers ---------- #}
+  <section class="panel panel--table" aria-labelledby="top-heading">
+    <header class="panel__header panel__header--padded"><h2 id="top-heading">Best-selling products</h2></header>
+    {% if r.top_products %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Product</th><th class="num">Sold</th><th class="num">Revenue</th></tr></thead>
+          <tbody>
+            {% for p in r.top_products %}
+              <tr>
+                <td><span class="table__title">{{ p.name }}</span><span class="table__sub">{{ p.sku }}</span></td>
+                <td class="num">{{ p.quantity }}</td>
+                <td class="num">{{ "{:,.2f}".format(p.revenue) }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No sales in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------- Stock movement ---------- #}
+  <section class="panel" aria-labelledby="stock-heading">
+    <header class="panel__header">
+      <h2 id="stock-heading">Stock movement</h2>
+      <a class="link" href="{{ url_for('stock_history') }}">Stock history</a>
+    </header>
+    <dl class="figures">
+      <div><dt>Received (stock in)</dt><dd class="delta--in">+{{ r.movements.units_in }}</dd></div>
+      <div><dt>Sold</dt><dd>−{{ r.movements.units_sold }}</dd></div>
+      <div><dt>Removed (damaged, expired, used)</dt><dd class="delta--out">−{{ r.movements.units_removed }}</dd></div>
+      <div><dt>Stock count corrections</dt><dd>{{ "+" if r.movements.count_difference > 0 }}{{ r.movements.count_difference }}</dd></div>
+      <div><dt>Changes made in Telegram</dt><dd>{{ r.movements.via_telegram }} of {{ r.movements.movements }}</dd></div>
+    </dl>
+  </section>
+
+  {# ---------- People ---------- #}
+  <section class="panel panel--table panel--wide" aria-labelledby="people-heading">
+    <header class="panel__header panel__header--padded">
+      <h2 id="people-heading">Activity by person</h2>
+      <a class="link" href="{{ url_for('list_users') }}">Manage users</a>
+    </header>
+    {% if r.by_person %}
+      <div class="table-wrap">
+        <table class="table table--stack">
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th class="num">Sales</th>
+              <th class="num">Sales amount</th>
+              <th class="num">Received</th>
+              <th class="num">Removed</th>
+              <th class="num">Counts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in r.by_person %}
+              <tr>
+                <td class="table__cell--main"><span class="table__title">{{ p.name }}</span></td>
+                <td class="num" data-label="Sales">{{ p.sales_count }}</td>
+                <td class="num" data-label="Sales amount">{{ "{:,.2f}".format(p.sales_amount) }}</td>
+                <td class="num" data-label="Received">{{ p.units_in }}</td>
+                <td class="num" data-label="Removed">{{ p.units_out }}</td>
+                <td class="num" data-label="Counts">{{ p.counts }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No activity in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------- Low stock now ---------- #}
+  <section class="panel panel--wide" aria-labelledby="low-heading">
+    <header class="panel__header">
+      <h2 id="low-heading">Needs restocking now</h2>
+      <a class="link" href="{{ url_for('list_products') }}">Products</a>
+    </header>
+    {% if r.low_stock %}
+      <ul class="list">
+        {% for p in r.low_stock %}
+          <li class="list__item">
+            <div><strong>{{ p.name }}</strong><span class="list__meta">{{ p.sku }}</span></div>
+            <span class="badge {{ 'badge--danger' if p.current_stock <= 0 else 'badge--warning' }}">{{ p.current_stock }} / {{ p.reorder_level }} min</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="panel__note">Every product is above its reorder level.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

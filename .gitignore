@@ -1,6 +1,8 @@
-# Secrets: never commit. Each developer keeps their own copy.
-.env
-
 # Python
 __pycache__/
 *.pyc
+.venv/
+
+# Local practice database (dev/)
+dev/node_modules/
+dev/pgdata/

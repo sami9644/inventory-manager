@@ -1,0 +1,150 @@
+{% extends "layouts/app.html" %}
+{% from "partials/_icons.html" import icon %}
+
+{# Rendered by stock_history() in app.py with: movements (latest 200, newest first),
+   each joined with product_name and sku. #}
+
+{% block title %}Stock history · Inventory Manager{% endblock %}
+{% block page_title %}Stock history{% endblock %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pages/stock-history.css') }}">
+{% endblock %}
+
+{% block page_actions %}
+<button type="button" class="btn btn--secondary btn--sm" id="export-csv"{{ " disabled" if not movements }}>{{ icon("download", 18) }}Export CSV</button>
+{% endblock %}
+
+{% block content %}
+{% set totals = namespace(units_in=0, units_out=0) %}
+{% for m in movements %}
+  {% if m.quantity_delta > 0 %}{% set totals.units_in = totals.units_in + m.quantity_delta %}
+  {% else %}{% set totals.units_out = totals.units_out - m.quantity_delta %}{% endif %}
+{% endfor %}
+
+<section class="summary-row" aria-label="Totals for the movements shown">
+  <div class="summary-tile">
+    <span class="summary-tile__label">Movements</span>
+    <strong class="summary-tile__value" data-total="count">{{ movements | length }}</strong>
+  </div>
+  <div class="summary-tile summary-tile--in">
+    <span class="summary-tile__label">{{ icon("arrow-in", 16) }} Units in</span>
+    <strong class="summary-tile__value" data-total="in">{{ totals.units_in }}</strong>
+  </div>
+  <div class="summary-tile summary-tile--out">
+    <span class="summary-tile__label">{{ icon("arrow-out", 16) }} Units out</span>
+    <strong class="summary-tile__value" data-total="out">{{ totals.units_out }}</strong>
+  </div>
+</section>
+
+<section class="panel panel--table" aria-label="Stock movements">
+  {% if movements %}
+    <div class="toolbar">
+      <div class="field toolbar__search">
+        <label for="history-search">Search</label>
+        <input id="history-search" type="search" placeholder="Product, SKU, reason or reference" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="type-filter">Type</label>
+        <select id="type-filter">
+          <option value="">All types</option>
+          <option value="STOCK_IN">Stock in</option>
+          <option value="STOCK_OUT">Stock out</option>
+          <option value="ADJUSTMENT">Stock count</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="person-filter">By</label>
+        <select id="person-filter">
+          <option value="">Everyone</option>
+          {% for name in movements | map(attribute="done_by") | unique | sort %}
+            <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="date-from">From</label>
+        <input id="date-from" type="date">
+      </div>
+      <div class="field">
+        <label for="date-to">To</label>
+        <input id="date-to" type="date">
+      </div>
+      <div class="toolbar__end">
+        <button type="button" class="btn btn--ghost btn--sm" id="clear-filters" hidden>Clear filters</button>
+        <span class="result-count" id="result-count" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table table--stack">
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Product</th>
+            <th scope="col">Type</th>
+            <th scope="col" class="num">Change</th>
+            <th scope="col" class="num">Stock</th>
+            <th scope="col">Reason</th>
+            <th scope="col">Reference</th>
+            <th scope="col">By</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in movements %}
+            <tr data-movement
+                data-type="{{ m.movement_type }}"
+                data-time="{{ m.created_at.isoformat() }}"
+                data-name="{{ m.product_name }}"
+                data-sku="{{ m.sku }}"
+                data-delta="{{ m.quantity_delta }}"
+                data-before="{{ m.stock_before }}"
+                data-after="{{ m.stock_after }}"
+                data-reason="{{ m.reason or '' }}"
+                data-reference="{{ m.reference_code or '' }}"
+                data-person="{{ m.done_by }}"
+                data-source="{{ m.source }}">
+              <td data-label="Date" class="nowrap">
+                <time datetime="{{ m.created_at.isoformat() }}" data-local-time>{{ (m.created_at | local).strftime('%b %d, %Y %H:%M') }}</time>
+              </td>
+              <td class="table__cell--main">
+                <span class="table__title">{{ m.product_name }}</span>
+                <span class="table__sub">{{ m.sku }}</span>
+              </td>
+              <td data-label="Type">
+                {% if m.movement_type == "STOCK_IN" %}<span class="badge badge--success">Stock in</span>
+                {% elif m.movement_type == "STOCK_OUT" %}<span class="badge badge--info">Stock out</span>
+                {% else %}<span class="badge badge--warning">Stock count</span>{% endif %}
+              </td>
+              <td class="num" data-label="Change">
+                {% if m.quantity_delta > 0 %}<span class="delta--in">+{{ m.quantity_delta }}</span>
+                {% else %}<span class="delta--out">−{{ -m.quantity_delta }}</span>{% endif %}
+              </td>
+              <td class="num" data-label="Stock">{{ m.stock_before }} → <strong>{{ m.stock_after }}</strong></td>
+              <td data-label="Reason">{{ m.reason or "—" }}</td>
+              <td data-label="Reference" class="nowrap">{{ m.reference_code or "—" }}</td>
+              <td data-label="By" class="nowrap">
+                <span>{{ m.done_by }}{% if m.source == "telegram" %} <span class="badge badge--info">Telegram</span>{% endif %}</span>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="empty-state" id="no-results" hidden>No movements match these filters.</p>
+    {% if movements | length >= 200 %}
+      <p class="panel__note history-limit">Showing the latest 200 movements.</p>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">
+      <strong>No stock movements yet</strong>
+      <p>Stock in, stock out, adjustments and sales will appear here.</p>
+      <a class="btn btn--primary btn--sm" href="{{ url_for('list_products') }}">Go to products</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script src="{{ url_for('static', filename='js/pages/stock-history.js') }}" defer></script>
+{% endblock %}

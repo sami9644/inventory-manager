@@ -1,0 +1,143 @@
+/* Reports page. Loaded only by reports.html. */
+
+.report-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+}
+
+.report-filter .field {
+  gap: 0.25rem;
+}
+
+.report-filter .field label {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.report-filter .field input {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.92rem;
+}
+
+.quick-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.chip {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-decoration: none;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.chip:hover {
+  color: var(--color-text);
+}
+
+.chip.is-active {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+}
+
+.chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-focus);
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* Panels that hold an edge-to-edge table still need padding around the heading */
+.panel__header--padded {
+  margin: 0;
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Payment method rows with a share bar */
+.bar-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem 1rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.bar-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.bar-row__value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  overflow: hidden;
+  background: var(--color-bg);
+  border-radius: 999px;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--color-primary);
+  border-radius: inherit;
+}
+
+/* Label / number pairs */
+.figures {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+
+.figures div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.figures div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.figures dt {
+  color: var(--color-muted);
+}
+
+.figures dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 960px) {
+  .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .quick-ranges {
+    margin-left: 0;
+  }
+}
