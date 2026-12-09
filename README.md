@@ -74,7 +74,7 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 ## Database Schema Overview
 
 1. **`products`**: SKU, name, description, `unit_price`, `cost_price`, `current_stock`, `reorder_level`, `is_active`.
-2. **`stock_movements`**: Ledger of every `STOCK_IN`, `STOCK_OUT` and `ADJUSTMENT` with `quantity_delta`, `stock_before`, `stock_after`, `reason`, `reference_code`, plus `staff_id` and `source` (`web` / `telegram`).
+2. **`stock_movements`**: Ledger of every `STOCK_IN`, `STOCK_OUT` and `ADJUSTMENT` with `quantity_delta`, `stock_before`, `stock_after`, `reason`, `reference_code`, plus `staff_id`, `source` (`web` / `telegram`), `client_ref` (one-time form ID) and `sale_id` (set only on the stock-out written by a sale, so reports tell sales from manual removals without reading the reason text).
 3. **`sales`**: `receipt_number`, `payment_method` (`CASH`, `CARD`, `MOBILE_MONEY`, `BANK_TRANSFER`, `OTHER`), `tx_ref`, `total_amount`, `sold_at`, plus `staff_id` and `source`.
 4. **`sale_items`**: Line items (`sale_id`, `product_id`, `quantity`, `unit_price`, generated `line_total`).
 5. **`staff`**: People who use the bot: name, phone, `is_active`, `low_stock_alerts`, Telegram link (`telegram_user_id`, `invite_code`). Added by `migrations/001_staff_and_telegram.sql`.
@@ -100,7 +100,7 @@ admin_pass=a-strong-password           # 8+ characters, not "admin"/"admin123"/"
 SECRET_KEY=...                         # python -c "import secrets; print(secrets.token_hex(32))"
 APP_TIMEZONE=Africa/Addis_Ababa        # the shop's time zone (default UTC)
 APP_ENV=production                     # use "development" only on your own computer
-TRUST_PROXY=1                          # when hosted behind a proxy (Render, Railway, Nginx)
+TRUST_PROXY=1                          # number of proxies in front of the app (Render, Railway, Nginx: 1); 0 = none
 TELEGRAM_BOT_TOKEN=123456789:AA...     # from @BotFather
 TELEGRAM_BOT_USERNAME=your_shop_bot    # the bot's username, without @
 ```
@@ -109,15 +109,16 @@ TELEGRAM_BOT_USERNAME=your_shop_bot    # the bot's username, without @
 
 ### 3. Apply the Database Schema
 
-**Existing database (already has products/sales):** run only the migration, once, in the Supabase SQL Editor:
+**Existing database (already has products/sales):** run only the migrations, once each and in order, in the Supabase SQL Editor:
 
 ```bash
 psql "$DATABASE_URL" -f migrations/001_staff_and_telegram.sql
+psql "$DATABASE_URL" -f migrations/002_link_sale_stock_movements.sql
 ```
 
 **New database:** run `schema.sql`, then every file in `migrations/` in order.
 
-The migration adds the `staff` table, `staff_id` / `source` / `client_ref` columns on `stock_movements` and `sales`, and database checks (every stock change must add up; `source` is `web` or `telegram`). It doesn't change existing data, runs as one transaction (all or nothing) and is safe to run twice.
+`001` adds the `staff` table, `staff_id` / `source` / `client_ref` columns and database checks (every stock change must add up; `source` is `web` or `telegram`). `002` adds `sale_id` to `stock_movements` and links existing sales to their stock-outs (matched by receipt number **and** product). Both only add things, change no existing values, run as one transaction (all or nothing) and are safe to run twice. The bot refuses to start until both are applied.
 
 ### 4. Create the Telegram Bot (once)
 
@@ -139,30 +140,31 @@ In production run the website with `gunicorn app:app` and keep `python bot.py` r
 ## Production Checklist
 
 - [ ] HTTPS in front of the site (login cookies are only sent over HTTPS in production).
-- [ ] Strong `admin_pass` and a random `SECRET_KEY` in `.env`; `.env` is **not** committed to git.
-- [ ] `APP_TIMEZONE` set to the shop's time zone, `TRUST_PROXY=1` if behind a proxy.
-- [ ] Migration `001_staff_and_telegram.sql` applied.
+- [ ] Strong `admin_pass` and a random `SECRET_KEY` in `.env`. `.env` is ignored by git (only `.env.example`, with placeholders, is committed).
+- [ ] `APP_TIMEZONE` set to the shop's time zone; `TRUST_PROXY=1` if behind one proxy (the app refuses to start in production with an invalid value).
+- [ ] Migrations `001` and `002` applied, in order.
 - [ ] Website (`gunicorn app:app`) and exactly one bot (`python bot.py`) running.
 - [ ] Supabase backups enabled (Project Settings → Database → Backups).
+- [ ] **Rotate credentials that were ever committed.** `.env` was tracked in git until this change, so the Supabase database password, `admin_pass` and `SECRET_KEY` from it are in the repository history: change all three (Supabase → Database → Reset password; new `admin_pass`; new `SECRET_KEY`, which also signs everyone out).
 
 ### Built-in protection
 
 | Area | What the app does |
 | :--- | :--- |
-| Sign-in | Constant-time password check; 10 failed attempts per IP in 15 minutes, then a 15-minute wait; new session at login; sessions expire after 12 hours |
+| Sign-in | Constant-time password check; throttled per address **and** per username: 5 free failures, then each attempt waits 1, 2, 4… up to 60 seconds (attempts while waiting aren't counted, so the real admin never waits more than a minute); new session at login; sessions expire after 12 hours |
 | Cookies | `HttpOnly`, `SameSite=Lax`, `Secure` in production |
 | Forms | CSRF token on every form (JSON API: send it in the `X-CSRF-Token` header); sign-out is a POST |
 | Pages | Content-Security-Policy, no framing (clickjacking), `nosniff`, private pages not cached |
 | Stock | Row locks in a fixed order (no overselling, no deadlocks); database checks that every change adds up and stock never goes negative |
-| Double submits | Each sale / stock form carries a one-time ID; sending it twice saves it once |
-| Telegram | Only linked, active staff; one-time invite links; confirmation before every change; a re-sent update after a restart can't save twice |
-| Errors | Friendly pages (404, expired form, database unavailable, unexpected error); details go to the server log, never to the page |
+| Double submits | Each sale / stock form and bot action carries a one-time ID; sending it twice saves it once and the second request is told "already saved" (checked before the stock rules and again under the row lock; a unique constraint is the final guard) |
+| Telegram | Only linked, active staff; one-time invite links; confirmation before every change; each action has a one-time ID; a sale is only recorded at the prices the staff member confirmed (if a price changed, the new total is shown and confirmed again); if the confirmation message is lost, tapping Confirm again says it was already saved |
+| Errors | Friendly pages (404, expired form, database unavailable, unexpected error); details go to the server log, never to the page; out-of-range dates in URLs fall back to the default instead of failing |
 | Exports | CSV cells starting with `=`, `+`, `-`, `@` are neutralised so spreadsheets don't run them as formulas |
 
 ### Known limits (by design, to keep things simple)
 
 - The Products and New sale pages list every product on one page: comfortable up to roughly 1,500 products. A larger catalogue would need server-side search and paging on those two pages.
-- Failed sign-in counts are kept in memory per worker process, so with several gunicorn workers the limit applies per worker.
+- Failed sign-in counts are kept in memory per worker process, so with several gunicorn workers each worker throttles separately (still at most a 60-second wait).
 - Bot conversations are kept in memory: if the bot restarts, someone in the middle of an action simply starts it again.
 
 ## Trying It Locally With Practice Data

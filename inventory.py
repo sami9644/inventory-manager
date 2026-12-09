@@ -45,7 +45,7 @@ PAYMENT_METHODS = {
     "BANK_TRANSFER": "Bank transfer",
     "OTHER": "Other",
 }
-SALE_REASON = "Item sold"  # reason stored on the stock-out created by a sale
+SALE_REASON = "Item sold"  # display text on a sale's stock-out; sales are identified by sale_id, not this text
 
 
 class InventoryError(Exception):
@@ -73,10 +73,18 @@ def connection():
         yield conn
         conn.commit()
     except BaseException:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception as rollback_error:  # noqa: BLE001
+            # The connection is already gone (e.g. the database restarted). Nothing to undo:
+            # keep the ORIGINAL error so callers (and the 503 page) see what really happened.
+            log.warning("Rollback skipped, connection lost: %s", type(rollback_error).__name__)
         raise
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @contextmanager
@@ -90,6 +98,26 @@ def transaction():
 
 def today():
     return datetime.now(SHOP_TZ).date()
+
+
+# Dates accepted from URLs (?date=, ?from=, ?to=). Anything outside is treated as missing,
+# so extreme values like 0001-01-01 or 9999-12-31 can never overflow date arithmetic.
+EARLIEST_DATE = date(2000, 1, 1)
+
+
+def latest_date():
+    return today() + timedelta(days=366)
+
+
+def parse_day(text, default):
+    """A YYYY-MM-DD date from a URL, or `default` if it's missing, malformed or out of range."""
+    try:
+        value = datetime.strptime(text.strip(), "%Y-%m-%d").date() if text else None
+    except (ValueError, TypeError, AttributeError):
+        value = None
+    if value is None or not (EARLIEST_DATE <= value <= latest_date()):
+        return default
+    return value
 
 
 def day_range(start, end):
@@ -188,6 +216,15 @@ def low_stock_products(cur):
 
 # ---------- Stock changes ----------
 
+class PriceChanged(InventoryError):
+    """A price changed after the person confirmed the total (bot sales). Nothing was saved."""
+
+    def __init__(self, changes):
+        self.changes = changes  # [(product name, confirmed price, current price), ...]
+        super().__init__("The price changed after you confirmed: "
+                         + ", ".join(f"{n} {money(old)} → {money(new)}" for n, old, new in changes))
+
+
 def _client_ref(value):
     """Optional one-time ID sent with a form, so a double submit is saved only once."""
     if not value:
@@ -198,9 +235,21 @@ def _client_ref(value):
         return None
 
 
-def _is_duplicate_submit(error):
-    constraint = getattr(getattr(error, "diag", None), "constraint_name", "") or ""
-    return "client_ref" in constraint
+def _constraint(error):
+    return getattr(getattr(error, "diag", None), "constraint_name", "") or ""
+
+
+def _refuse_if_already_recorded(cur, table, client_ref, message):
+    """
+    Double-submit check. Called once before taking any lock (cheap early answer) and
+    again right after locking the product rows: a second identical request that was
+    waiting for the lock then sees the first one's committed row here, instead of
+    failing a stock check. The UNIQUE(client_ref) constraint stays as the final guard.
+    """
+    if client_ref:
+        cur.execute(f"SELECT 1 FROM {table} WHERE client_ref = %s", (client_ref,))  # table is a fixed internal name
+        if cur.fetchone():
+            raise AlreadyRecorded(message)
 
 
 def move_stock(cur, product_id, movement_type, quantity, reason="", reference=None, staff_id=None, source="web",
@@ -216,6 +265,9 @@ def move_stock(cur, product_id, movement_type, quantity, reason="", reference=No
     if movement_type not in MOVEMENT_LABELS:
         raise InventoryError("Choose stock in, stock out or stock count.")
     qty = _whole_number(quantity)
+    ref = _client_ref(client_ref)
+    already = "This stock change was already saved."
+    _refuse_if_already_recorded(cur, "stock_movements", ref, already)
 
     cur.execute(
         "SELECT id, name, sku, current_stock, reorder_level, is_active FROM products WHERE id = %s FOR UPDATE",
@@ -224,6 +276,7 @@ def move_stock(cur, product_id, movement_type, quantity, reason="", reference=No
     product = cur.fetchone()
     if not product or not product["is_active"]:
         raise InventoryError("Product not found.")
+    _refuse_if_already_recorded(cur, "stock_movements", ref, already)  # after the lock: catches concurrent duplicates
 
     before = product["current_stock"]
     if movement_type == "STOCK_IN":
@@ -255,13 +308,13 @@ def move_stock(cur, product_id, movement_type, quantity, reason="", reference=No
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (product["id"], movement_type, delta, before, after, (reason or "").strip()[:255] or None,
-             (reference or "").strip()[:100] or None, staff_id, source, _client_ref(client_ref)),
+             (reference or "").strip()[:100] or None, staff_id, source, ref),
         )
     except psycopg2.IntegrityError as error:
         cur.execute("ROLLBACK TO SAVEPOINT before_move")
-        if _is_duplicate_submit(error):
-            raise AlreadyRecorded("This stock change was already saved.")
-        raise
+        if "client_ref" in _constraint(error):
+            raise AlreadyRecorded(already)
+        raise  # anything else is unexpected: the caller logs it and shows a generic message
     return {
         "product_id": str(product["id"]),
         "name": product["name"],
@@ -276,10 +329,13 @@ def move_stock(cur, product_id, movement_type, quantity, reason="", reference=No
 
 
 def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=None, staff_id=None, source="web",
-                client_ref=None):
+                client_ref=None, expected_prices=None):
     """
     Record a sale and take the items out of stock.
       items: [{"product_id": ..., "quantity": ...}, ...]  (quantities of 0 are ignored)
+      expected_prices: optional {product_id: unit price the customer was shown}. If any
+        price differs now, PriceChanged is raised and nothing is saved (used by the bot,
+        so a sale is never recorded at a total different from the one confirmed).
     Returns the receipt number, total and lines.
     Raises AlreadyRecorded if this client_ref was saved before (double submit).
     """
@@ -298,9 +354,12 @@ def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=N
     if not wanted:
         raise InventoryError("Add at least one product to the sale.")
 
-    # Lock rows in a fixed order so two sales at once can't deadlock.
-    lines = []
-    total = Decimal(0)
+    ref = _client_ref(client_ref)
+    already = "This sale was already recorded."
+    _refuse_if_already_recorded(cur, "sales", ref, already)
+
+    # Lock every product row first, in a fixed order so two sales at once can't deadlock.
+    products = {}
     for pid in sorted(wanted):
         cur.execute(
             "SELECT id, name, sku, unit_price, current_stock, reorder_level, is_active FROM products WHERE id = %s FOR UPDATE",
@@ -309,7 +368,13 @@ def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=N
         product = cur.fetchone()
         if not product or not product["is_active"]:
             raise InventoryError("One of the products is no longer available.")
-        qty = wanted[pid]
+        products[pid] = product
+    _refuse_if_already_recorded(cur, "sales", ref, already)  # after the locks: catches concurrent duplicates
+
+    lines = []
+    total = Decimal(0)
+    for pid in sorted(wanted):
+        product, qty = products[pid], wanted[pid]
         if qty > product["current_stock"]:
             raise InventoryError(f"Only {product['current_stock']} of {product['name']} in stock.")
         line_total = product["unit_price"] * qty
@@ -326,6 +391,14 @@ def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=N
             "reorder_level": product["reorder_level"],
         })
 
+    if expected_prices is not None:
+        changed = [(products[pid]["name"], Decimal(str(expected_prices[pid])), products[pid]["unit_price"])
+                   for pid in sorted(wanted)
+                   if pid in expected_prices and Decimal(str(expected_prices[pid])) != products[pid]["unit_price"]]
+        missing = [pid for pid in wanted if pid not in expected_prices]
+        if changed or missing:
+            raise PriceChanged(changed)
+
     receipt = (receipt_number or "").strip()[:64] or f"RCP-{today():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
     tx_ref = (tx_ref or "").strip()[:128] or None
 
@@ -337,16 +410,18 @@ def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=N
             VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s)
             RETURNING id
             """,
-            (receipt, method, tx_ref, total, staff_id, source, _client_ref(client_ref)),
+            (receipt, method, tx_ref, total, staff_id, source, ref),
         )
     except psycopg2.IntegrityError as error:
         cur.execute("ROLLBACK TO SAVEPOINT before_sale")
-        if _is_duplicate_submit(error):
-            raise AlreadyRecorded("This sale was already recorded.")
-        constraint = getattr(getattr(error, "diag", None), "constraint_name", "") or ""
+        constraint = _constraint(error)
+        if "client_ref" in constraint:
+            raise AlreadyRecorded(already)
         if "tx_ref" in constraint:
             raise InventoryError("That transaction reference was already used for another sale.")
-        raise InventoryError("That receipt number was already used. Leave it blank to create a new one.")
+        if "receipt_number" in constraint:
+            raise InventoryError("That receipt number was already used. Leave it blank to create a new one.")
+        raise  # any other rule (unknown staff, invalid source…) is unexpected: logged by the caller
     sale_id = cur.fetchone()["id"]
 
     for line in lines:
@@ -355,13 +430,16 @@ def record_sale(cur, items, payment_method="CASH", tx_ref=None, receipt_number=N
             (sale_id, line["product_id"], line["quantity"], line["unit_price"]),
         )
         cur.execute("UPDATE products SET current_stock = %s, updated_at = NOW() WHERE id = %s", (line["after"], line["product_id"]))
+        # sale_id links this stock-out to its sale, so reports never have to guess from the reason text.
         cur.execute(
             """
             INSERT INTO stock_movements
-                (product_id, movement_type, quantity_delta, stock_before, stock_after, reason, reference_code, staff_id, source)
-            VALUES (%s, 'STOCK_OUT', %s, %s, %s, %s, %s, %s, %s)
+                (product_id, movement_type, quantity_delta, stock_before, stock_after, reason, reference_code,
+                 staff_id, source, sale_id)
+            VALUES (%s, 'STOCK_OUT', %s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (line["product_id"], -line["quantity"], line["before"], line["after"], SALE_REASON, receipt, staff_id, source),
+            (line["product_id"], -line["quantity"], line["before"], line["after"], SALE_REASON, receipt, staff_id,
+             source, sale_id),
         )
         line["became_low"] = _became_low(line["before"], line["after"], line["reorder_level"])
 
@@ -531,15 +609,8 @@ def staff_by_telegram(cur, telegram_user_id):
 
 def parse_date_range(start_text=None, end_text=None, default_days=7):
     """Returns (start, end) dates, inclusive. Defaults to the last `default_days` days (shop time zone)."""
-    now = today()
-    try:
-        end = datetime.strptime(end_text, "%Y-%m-%d").date() if end_text else now
-    except ValueError:
-        end = now
-    try:
-        start = datetime.strptime(start_text, "%Y-%m-%d").date() if start_text else end - timedelta(days=default_days - 1)
-    except ValueError:
-        start = end - timedelta(days=default_days - 1)
+    end = parse_day(end_text, today())
+    start = parse_day(start_text, max(EARLIEST_DATE, end - timedelta(days=default_days - 1)))
     if start > end:
         start, end = end, start
     if (end - start).days > 366 * 5:  # keep one report from scanning decades of data
@@ -550,7 +621,7 @@ def parse_date_range(start_text=None, end_text=None, default_days=7):
 def build_report(cur, start, end):
     """Everything the Reports page shows for dates start..end (inclusive, shop time zone)."""
     since, until = day_range(start, end)
-    p = {"since": since, "until": until, "tz": APP_TIMEZONE, "sale_reason": SALE_REASON}
+    p = {"since": since, "until": until, "tz": APP_TIMEZONE}
 
     cur.execute(
         """
@@ -612,7 +683,7 @@ def build_report(cur, start, end):
         ), m AS (
             SELECT staff_id,
                    SUM(CASE WHEN movement_type = 'STOCK_IN' THEN quantity_delta ELSE 0 END) AS units_in,
-                   SUM(CASE WHEN movement_type = 'STOCK_OUT' AND COALESCE(reason, '') <> %(sale_reason)s
+                   SUM(CASE WHEN movement_type = 'STOCK_OUT' AND sale_id IS NULL
                             THEN -quantity_delta ELSE 0 END) AS units_out,
                    SUM(CASE WHEN movement_type = 'ADJUSTMENT' THEN 1 ELSE 0 END) AS counts
             FROM stock_movements WHERE created_at >= %(since)s AND created_at < %(until)s GROUP BY staff_id
@@ -637,8 +708,8 @@ def build_report(cur, start, end):
         """
         SELECT
             COALESCE(SUM(CASE WHEN movement_type = 'STOCK_IN' THEN quantity_delta END), 0) AS units_in,
-            COALESCE(SUM(CASE WHEN movement_type = 'STOCK_OUT' AND COALESCE(reason, '') = %(sale_reason)s THEN -quantity_delta END), 0) AS units_sold,
-            COALESCE(SUM(CASE WHEN movement_type = 'STOCK_OUT' AND COALESCE(reason, '') <> %(sale_reason)s THEN -quantity_delta END), 0) AS units_removed,
+            COALESCE(SUM(CASE WHEN movement_type = 'STOCK_OUT' AND sale_id IS NOT NULL THEN -quantity_delta END), 0) AS units_sold,
+            COALESCE(SUM(CASE WHEN movement_type = 'STOCK_OUT' AND sale_id IS NULL THEN -quantity_delta END), 0) AS units_removed,
             COALESCE(SUM(CASE WHEN movement_type = 'ADJUSTMENT' THEN quantity_delta END), 0) AS count_difference,
             COUNT(*) FILTER (WHERE source = 'telegram') AS via_telegram,
             COUNT(*) AS movements

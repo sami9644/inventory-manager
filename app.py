@@ -2,18 +2,20 @@ import csv
 import hmac
 import io
 import logging
+import math
 import os
 import secrets
 import threading
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 from functools import wraps
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
-from flask import Flask, request, session, redirect, url_for, render_template, flash, jsonify, Response
+from flask import (Flask, request, session, redirect, url_for, render_template, flash, jsonify, Response,
+                   make_response)
 from markupsafe import Markup
 from werkzeug.middleware.proxy_fix import ProxyFix
 from dotenv import load_dotenv
@@ -37,6 +39,16 @@ ADMIN_PASS = os.getenv("admin_pass", "")
 SECRET_KEY = os.getenv("SECRET_KEY", "")
 WEAK_PASSWORDS = {"admin", "admin123", "password", "12345678", "123456789", "qwerty123"}
 
+# TRUST_PROXY = how many proxies/load balancers sit in front of the app (Render, Railway,
+# Nginx… usually 1). 0 or unset = none: X-Forwarded-For headers are then ignored, so a
+# visitor can't fake their address. Only the address added by the trusted proxy is used.
+try:
+    TRUSTED_PROXY_HOPS = int(os.getenv("TRUST_PROXY", "0").strip() or "0")
+    if not 0 <= TRUSTED_PROXY_HOPS <= 5:
+        raise ValueError
+except ValueError:
+    TRUSTED_PROXY_HOPS = None  # invalid; reported below
+
 
 def _settings_problems():
     problems = []
@@ -48,6 +60,8 @@ def _settings_problems():
         problems.append("admin_pass is too weak: use at least 8 characters and not a common password.")
     if not os.getenv("DATABASE_URL"):
         problems.append("DATABASE_URL must be set.")
+    if TRUSTED_PROXY_HOPS is None:
+        problems.append("TRUST_PROXY must be 0 (no proxy) or the number of proxies in front of the app (usually 1).")
     return problems
 
 
@@ -68,10 +82,11 @@ app.config.update(
     MAX_CONTENT_LENGTH=1024 * 1024,  # forms here are tiny; refuse huge request bodies
 )
 
-# Behind a proxy/load balancer (Render, Railway, Nginx…), set TRUST_PROXY=1 so the
-# real visitor IP and https are seen (needed for login rate limiting).
-if os.getenv("TRUST_PROXY") == "1":
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+# Behind a proxy/load balancer, ProxyFix takes the visitor address that the trusted proxy
+# appended (the last TRUST_PROXY entries of X-Forwarded-For), never a client-supplied one.
+if TRUSTED_PROXY_HOPS:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXY_HOPS, x_proto=TRUSTED_PROXY_HOPS)
+_proxy_warning_logged = False
 
 # The database connection (DATABASE_URL) and all stock/sale rules live in
 # inventory.py, shared with the Telegram bot (bot.py). Every route uses
@@ -139,6 +154,15 @@ def protect_from_csrf():
                                 "This form expired or came from another website. Go back, refresh the page and try again.")
 
 
+@app.before_request
+def warn_about_unconfigured_proxy():
+    global _proxy_warning_logged
+    if not TRUSTED_PROXY_HOPS and not _proxy_warning_logged and request.headers.get("X-Forwarded-For"):
+        _proxy_warning_logged = True
+        log.warning("Requests carry X-Forwarded-For but TRUST_PROXY is not set, so every visitor may share the "
+                    "proxy's address for sign-in throttling. If the site runs behind a proxy, set TRUST_PROXY=1.")
+
+
 # --- SECURITY HEADERS ---
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -183,6 +207,13 @@ def database_unavailable(error):
                         "The database can't be reached right now. Nothing was changed. Please try again in a minute.")
 
 
+@app.errorhandler(psycopg2.InterfaceError)
+def database_connection_closed(error):
+    log.error("Database connection closed: %s", type(error).__name__)
+    return render_error(503, "Database unavailable",
+                        "The database can't be reached right now. Nothing was changed. Please try again in a minute.")
+
+
 @app.errorhandler(500)
 def server_error(error):
     log.error("Unhandled error on %s %s: %s", request.method, request.path, getattr(error, "original_exception", error))
@@ -210,30 +241,62 @@ def form_number(name, label, default=None, whole=False, maximum=Decimal("1000000
 
 
 # --- AUTH ROUTES ---
-# Failed sign-ins are limited per IP address: after 10 failures in 15 minutes,
-# that address must wait. (Kept in memory per worker process.)
+# Sign-in throttling checks two keys together:
+#   - the visitor's address  (one machine guessing many passwords or usernames)
+#   - the username           (guessing spread over many addresses)
+# The first FREE_LOGIN_ATTEMPTS failures are free. After that, each new attempt must wait
+# 1, 2, 4 ... up to MAX_LOGIN_DELAY seconds after the previous failure. Attempts made while
+# waiting are refused and NOT counted, so an attacker can't push the wait higher, and the
+# real admin never waits more than MAX_LOGIN_DELAY seconds (no lock-out). Failures older
+# than FAILED_LOGIN_WINDOW are forgotten. Kept in memory per worker process.
 
-MAX_FAILED_LOGINS = 10
+FREE_LOGIN_ATTEMPTS = 5
+MAX_LOGIN_DELAY = 60
 FAILED_LOGIN_WINDOW = 15 * 60
-_failed_logins = defaultdict(deque)
+_failed_logins = {}  # (kind, value) -> deque of failure times
 _failed_logins_lock = threading.Lock()
+_login_clock = time.monotonic  # replaceable in tests
 
 
-def _recent_failures(ip):
-    now = time.monotonic()
+def _reset_login_throttle():
     with _failed_logins_lock:
-        attempts = _failed_logins[ip]
-        while attempts and now - attempts[0] > FAILED_LOGIN_WINDOW:
-            attempts.popleft()
-        if not attempts:
-            _failed_logins.pop(ip, None)
-            return 0
-        return len(attempts)
+        _failed_logins.clear()
 
 
-def _record_failure(ip):
+def _login_keys(ip, username):
+    return [("ip", ip), ("user", username.strip().lower()[:150])]
+
+
+def _login_wait(keys):
+    """Seconds this sign-in attempt must still wait (0 = allowed now)."""
+    now = _login_clock()
     with _failed_logins_lock:
-        _failed_logins[ip].append(time.monotonic())
+        for key in list(_failed_logins):  # forget old failures, drop empty entries
+            attempts = _failed_logins[key]
+            while attempts and now - attempts[0] > FAILED_LOGIN_WINDOW:
+                attempts.popleft()
+            if not attempts:
+                del _failed_logins[key]
+        wait = 0.0
+        for key in keys:
+            attempts = _failed_logins.get(key)
+            if attempts and len(attempts) >= FREE_LOGIN_ATTEMPTS:
+                delay = min(2 ** (len(attempts) - FREE_LOGIN_ATTEMPTS), MAX_LOGIN_DELAY)
+                wait = max(wait, delay - (now - attempts[-1]))
+        return max(0.0, wait)
+
+
+def _record_login_failure(keys):
+    now = _login_clock()
+    with _failed_logins_lock:
+        for key in keys:
+            _failed_logins.setdefault(key, deque()).append(now)
+
+
+def _clear_login_failures(keys):
+    with _failed_logins_lock:
+        for key in keys:
+            _failed_logins.pop(key, None)
 
 
 def _credentials_match(username, password):
@@ -249,17 +312,21 @@ def _credentials_match(username, password):
 def login():
     if request.method == "POST":
         ip = request.remote_addr or "unknown"
-        if _recent_failures(ip) >= MAX_FAILED_LOGINS:
-            log.warning("Login blocked for %s: too many failed attempts", ip)
-            flash("Too many failed sign-in attempts. Please wait 15 minutes and try again.", "error")
-            return render_template("login.html"), 429
-
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "").strip()
+        keys = _login_keys(ip, username)
+
+        wait = _login_wait(keys)
+        if wait > 0:
+            seconds = math.ceil(wait)
+            log.warning("Sign-in throttled for %r from %s (%ss)", username[:50], ip, seconds)
+            flash(f"Too many failed sign-in attempts. Please wait {seconds} seconds and try again.", "error")
+            response = make_response(render_template("login.html"), 429)
+            response.headers["Retry-After"] = str(seconds)
+            return response
 
         if _credentials_match(username, password):
-            with _failed_logins_lock:
-                _failed_logins.pop(ip, None)
+            _clear_login_failures(keys)
             session.clear()  # new session on login (prevents session fixation)
             session.permanent = True  # expires after PERMANENT_SESSION_LIFETIME
             session["logged_in"] = True
@@ -267,7 +334,7 @@ def login():
             log.info("Admin signed in from %s", ip)
             return redirect(url_for("dashboard"))
 
-        _record_failure(ip)
+        _record_login_failure(keys)
         log.warning("Failed sign-in for %r from %s", username[:50], ip)
         flash("Invalid credentials.", "error")
     return render_template("login.html")
@@ -285,11 +352,7 @@ def logout():
 @app.route("/")
 @login_required
 def dashboard():
-    report_date_str = request.args.get("date")
-    try:
-        report_date = datetime.strptime(report_date_str, "%Y-%m-%d").date() if report_date_str else inv.today()
-    except ValueError:
-        report_date = inv.today()
+    report_date = inv.parse_day(request.args.get("date"), inv.today())
     # The whole day in the shop's time zone, as a range the database can use its index for.
     day_start, day_end = inv.day_range(report_date, report_date)
 
@@ -351,7 +414,7 @@ def dashboard():
 
         # Latest stock activity from the website and Telegram
         cur.execute("""
-            SELECT sm.movement_type, sm.quantity_delta, sm.stock_after, sm.reason, sm.source, sm.created_at,
+            SELECT sm.movement_type, sm.quantity_delta, sm.stock_after, sm.reason, sm.source, sm.created_at, sm.sale_id,
                    p.name AS product_name, COALESCE(st.full_name, 'Admin') AS done_by
             FROM stock_movements sm
             JOIN products p ON p.id = sm.product_id
@@ -457,9 +520,11 @@ def edit_product(product_id):
             UPDATE products
             SET sku = %s, name = %s, description = %s, unit_price = %s,
                 cost_price = %s, reorder_level = %s, updated_at = NOW()
-            WHERE id = %s
+            WHERE id = %s AND is_active = TRUE
         """, (data["sku"], data["name"], data["description"], data["unit_price"],
               data["cost_price"], data["reorder_level"], str(product_id)))
+        if cur.rowcount == 0:
+            raise inv.InventoryError("Product not found. It may have been removed; refresh the page.")
 
     run_and_flash(edit, lambda _: "Product updated.", "Updating a product failed", DUPLICATE_SKU_MESSAGE)
     return redirect(url_for("list_products"))

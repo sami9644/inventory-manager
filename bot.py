@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 
 import inventory as inv
 import telegram_api as tg
@@ -79,6 +80,8 @@ MAX_LIST_LINES = 40  # keeps lists well under Telegram's 4096-character message 
 
 SESSIONS = {}        # telegram user id → current conversation step
 PENDING_ALERTS = []  # stock changes to check for low-stock alerts after commit
+LAST_SAVED = {}      # telegram user id → confirmation text of their last saved action
+                     # (re-sent if they tap Confirm again, e.g. when the first reply got lost)
 
 
 # ---------- Helpers ----------
@@ -119,13 +122,15 @@ def parse_whole_number(text):
 
 
 def cart_text(session, cur):
-    lines, total = [], 0
+    """The order summary, its total, and the unit prices it was built with."""
+    lines, total, prices = [], 0, {}
     for pid, qty in session["cart"].items():
         p = inv.get_product(cur, pid)
+        prices[pid] = str(p["unit_price"])
         line_total = p["unit_price"] * qty
         total += line_total
         lines.append(f"• {esc(p['name'])} × {qty} = {inv.money(line_total)}")
-    return "🛒 <b>Sale</b>\n" + "\n".join(lines) + f"\n\n<b>Total: {inv.money(total)}</b>", total
+    return "🛒 <b>Sale</b>\n" + "\n".join(lines) + f"\n\n<b>Total: {inv.money(total)}</b>", total, prices
 
 
 # ---------- Entry point for every update ----------
@@ -245,7 +250,9 @@ def start_action(action, chat_id, user_id, cur):
         send(chat_id, "⚠️ <b>Low stock</b>\n" + "\n".join(lines), MAIN_MENU)
         return
 
-    SESSIONS[user_id] = {"flow": action, "step": "search", "cart": {}}
+    LAST_SAVED.pop(user_id, None)
+    # "ref" is this action's one-time ID: the database saves an action with a given ID only once.
+    SESSIONS[user_id] = {"flow": action, "step": "search", "cart": {}, "ref": str(uuid.uuid4())}
     title = {"check": "📦 Check stock", "sale": "🛒 New sale"}.get(action) or STOCK_FLOWS[action]["title"]
     send(chat_id, f"<b>{title}</b>\nType a product name or SKU.", buttons([CANCEL_ROW]))
 
@@ -356,13 +363,14 @@ def confirm_stock_change(session, chat_id, cur):
 
 def show_cart(session, chat_id, cur):
     session["step"] = "cart"
-    text, _ = cart_text(session, cur)
+    text, _, _ = cart_text(session, cur)
     send(chat_id, text, buttons([[("➕ Add product", "sale:add"), ("💳 Checkout", "sale:checkout")], CANCEL_ROW]))
 
 
 def confirm_sale(session, chat_id, cur):
     session["step"] = "confirm"
-    text, _ = cart_text(session, cur)
+    text, _, prices = cart_text(session, cur)
+    session["quote"] = prices  # the sale will only be recorded at exactly these prices
     text += f"\nPayment: {inv.PAYMENT_METHODS[session['payment']]}"
     if session.get("tx_ref"):
         text += f" ({esc(session['tx_ref'])})"
@@ -400,7 +408,10 @@ def on_button(query, conn):
         send(chat_id, "Cancelled.", MAIN_MENU)
         return
     if not session:
-        send(chat_id, "That button has expired. Please start again from the menu.", MAIN_MENU)
+        if data == "ok" and user_id in LAST_SAVED:
+            send(chat_id, "✅ This was already saved, nothing was recorded twice:\n\n" + LAST_SAVED[user_id], MAIN_MENU)
+        else:
+            send(chat_id, "That button has expired. Please start again from the menu.", MAIN_MENU)
         return
 
     flow, step = session["flow"], session["step"]
@@ -460,29 +471,52 @@ def finish(session, chat_id, user_id, person, conn):
         if session["flow"] == "sale":
             sale = inv.record_sale(cur, [{"product_id": pid, "quantity": q} for pid, q in session["cart"].items()],
                                    payment_method=session["payment"], tx_ref=session.get("tx_ref"),
-                                   staff_id=person["id"], source="telegram")
-            conn.commit()
-            PENDING_ALERTS.extend(sale["lines"])
-            lines = [f"• {esc(l['name'])} × {l['quantity']} = {inv.money(l['line_total'])}" for l in sale["lines"]]
-            send(chat_id, "✅ <b>Sale recorded</b>\n" + "\n".join(lines)
-                 + f"\n\n<b>Total: {inv.money(sale['total'])}</b>\nReceipt: {esc(sale['receipt_number'])}", MAIN_MENU)
+                                   staff_id=person["id"], source="telegram", client_ref=session["ref"],
+                                   expected_prices=session.get("quote", {}))
         else:
             flow = STOCK_FLOWS[session["flow"]]
             result = inv.move_stock(cur, session["product_id"], flow["type"], session["qty"], reason=session.get("note"),
-                                    staff_id=person["id"], source="telegram")
-            conn.commit()
-            PENDING_ALERTS.append(result)
-            warning = ""
-            if result["after"] == 0:
-                warning = "\n❌ Now out of stock."
-            elif result["after"] <= result["reorder_level"]:
-                warning = f"\n⚠️ Low stock (reorder at {result['reorder_level']})."
-            send(chat_id, f"✅ <b>Saved.</b> {esc(result['name'])}: {result['before']} → <b>{result['after']}</b>{warning}", MAIN_MENU)
+                                    staff_id=person["id"], source="telegram", client_ref=session["ref"])
+        conn.commit()
+    except inv.PriceChanged as error:
+        # Nothing saved. Show the new prices and total, and ask again.
+        conn.rollback()
+        send(chat_id, f"⚠️ {esc(error)}. Nothing was recorded. Please check the new total.")
+        confirm_sale(session, chat_id, cur)
+        return
+    except inv.AlreadyRecorded:
+        conn.rollback()
         SESSIONS.pop(user_id, None)
+        send(chat_id, "✅ This was already saved, nothing was recorded twice.", MAIN_MENU)
+        return
     except inv.InventoryError as error:
         conn.rollback()
         SESSIONS.pop(user_id, None)
         send(chat_id, f"⚠️ Not saved: {esc(error)}\nPlease start again.", MAIN_MENU)
+        return
+
+    # Saved. From here on nothing may undo it, repeat it, or report it as failed:
+    # close the conversation and queue the alerts BEFORE talking to Telegram.
+    SESSIONS.pop(user_id, None)
+    if session["flow"] == "sale":
+        PENDING_ALERTS.extend(sale["lines"])
+        lines = [f"• {esc(l['name'])} × {l['quantity']} = {inv.money(l['line_total'])}" for l in sale["lines"]]
+        text = ("✅ <b>Sale recorded</b>\n" + "\n".join(lines)
+                + f"\n\n<b>Total: {inv.money(sale['total'])}</b>\nReceipt: {esc(sale['receipt_number'])}")
+    else:
+        PENDING_ALERTS.append(result)
+        warning = ""
+        if result["after"] == 0:
+            warning = "\n❌ Now out of stock."
+        elif result["after"] <= result["reorder_level"]:
+            warning = f"\n⚠️ Low stock (reorder at {result['reorder_level']})."
+        text = f"✅ <b>Saved.</b> {esc(result['name'])}: {result['before']} → <b>{result['after']}</b>{warning}"
+    LAST_SAVED[user_id] = text
+    try:
+        send(chat_id, text, MAIN_MENU)
+    except tg.TelegramError as error:
+        # The change IS saved; only the reply failed. If they tap Confirm again they're told it was saved.
+        log.warning("Saved, but the confirmation to user %s could not be sent: %s", user_id, type(error).__name__)
 
 
 # ---------- Run ----------
@@ -494,13 +528,15 @@ def database_problem():
             cur = conn.cursor()
             cur.execute("SELECT to_regclass('staff') IS NOT NULL AS has_staff, "
                         "EXISTS (SELECT 1 FROM information_schema.columns "
-                        "        WHERE table_name = 'stock_movements' AND column_name = 'client_ref') AS has_client_ref")
+                        "        WHERE table_name = 'stock_movements' AND column_name = 'client_ref') AS has_client_ref, "
+                        "EXISTS (SELECT 1 FROM information_schema.columns "
+                        "        WHERE table_name = 'stock_movements' AND column_name = 'sale_id') AS has_sale_id")
             row = cur.fetchone()
     except Exception as error:  # noqa: BLE001
         return f"Can't connect to the database ({str(error).strip().splitlines()[0]}). Check DATABASE_URL in .env."
-    if not (row["has_staff"] and row["has_client_ref"]):
-        return ("The database hasn't been updated for the bot yet: run migrations/001_staff_and_telegram.sql on it "
-                "first (see README, 'Apply the Database Schema'). To try the bot with practice data instead, "
+    if not (row["has_staff"] and row["has_client_ref"] and row["has_sale_id"]):
+        return ("The database hasn't been updated for the bot yet: run the files in migrations/ on it, in order "
+                "(see README, 'Apply the Database Schema'). To try the bot with practice data instead, "
                 "run: python dev/run.py bot")
     return None
 

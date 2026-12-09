@@ -144,7 +144,7 @@
             <div>
               <strong>{{ m.done_by }}</strong>
               {% if m.movement_type == "STOCK_IN" %}added <strong>{{ m.quantity_delta }}</strong>
-              {% elif m.movement_type == "STOCK_OUT" %}{{ "sold" if m.reason == "Item sold" else "removed" }} <strong>{{ -m.quantity_delta }}</strong>
+              {% elif m.movement_type == "STOCK_OUT" %}{{ "sold" if m.sale_id else "removed" }} <strong>{{ -m.quantity_delta }}</strong>
               {% else %}counted, {{ "+" if m.quantity_delta > 0 else "−" }}{{ m.quantity_delta | abs }}{% endif %}
               · {{ m.product_name }}
               <span class="list__meta">now {{ m.stock_after }}{% if m.source == "telegram" %} · via Telegram{% endif %}</span>
