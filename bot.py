@@ -498,9 +498,31 @@ def finish(session, chat_id, user_id, person, conn):
 
 # ---------- Run ----------
 
+def database_problem():
+    """Return a plain explanation if the database can't be used by the bot, else None."""
+    try:
+        with database() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT to_regclass('staff') IS NOT NULL AS has_staff, "
+                        "EXISTS (SELECT 1 FROM information_schema.columns "
+                        "        WHERE table_name = 'stock_movements' AND column_name = 'client_ref') AS has_client_ref")
+            row = cur.fetchone()
+    except Exception as error:  # noqa: BLE001
+        return f"Can't connect to the database ({str(error).strip().splitlines()[0]}). Check DATABASE_URL in .env."
+    if not (row["has_staff"] and row["has_client_ref"]):
+        return ("The database hasn't been updated for the bot yet: run migrations/001_staff_and_telegram.sql on it "
+                "first (see README, 'Apply the Database Schema'). To try the bot with practice data instead, "
+                "run: python dev/run.py bot")
+    return None
+
+
 def main():
     if not tg.is_configured():
         print("TELEGRAM_BOT_TOKEN is missing. Create a bot with @BotFather and add the token to .env.")
+        sys.exit(1)
+    problem = database_problem()
+    if problem:
+        print(f"Bot not started: {problem}")
         sys.exit(1)
     me = tg.call("getMe")
     tg.call("deleteWebhook")  # this bot uses polling
@@ -511,7 +533,11 @@ def main():
         try:
             updates = tg.get_updates(offset)
         except tg.TelegramError as error:
-            log.warning("Telegram unreachable (%s), retrying in 5 seconds", error)
+            if "Conflict" in str(error):
+                log.warning("Another copy of this bot is running somewhere (only one can run at a time). "
+                            "Stop the other copy; retrying in 5 seconds.")
+            else:
+                log.warning("Telegram unreachable (%s), retrying in 5 seconds", error)
             time.sleep(5)
             continue
         for update in updates:
