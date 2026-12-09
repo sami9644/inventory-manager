@@ -368,6 +368,31 @@ h3 {
   color: var(--color-muted);
 }
 
+/* Summary cards on tablets and phones (Dashboard, Reports) */
+@media (max-width: 1100px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .stat-grid {
+    gap: 0.75rem;
+  }
+
+  .stat-card {
+    padding: 0.9rem;
+  }
+
+  .stat-card__value {
+    font-size: 1.6rem;
+  }
+
+  .stat-card__hint {
+    display: none;
+  }
+}
+
 .panel {
   min-width: 0;
   padding: 1.25rem;
@@ -410,94 +435,11 @@ h3 {
   text-decoration: underline;
 }
 
-.segmented {
-  display: inline-flex;
-  padding: 3px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-}
-
-.segmented button {
-  padding: 0.3rem 0.75rem;
-  font: inherit;
-  font-size: 0.85rem;
-  color: var(--color-muted);
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.segmented button[aria-pressed="true"] {
-  font-weight: 600;
-  color: var(--color-text);
-  background: var(--color-surface);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
-}
-
-.segmented button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--color-focus);
-}
-
 /* ---------- Lists & badges ---------- */
 .list {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.list-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 0;
-  border-top: 1px solid var(--color-border);
-}
-
-.list-item:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.list-item:last-child {
-  padding-bottom: 0;
-}
-
-.list-item__main {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-}
-
-.list-item__title {
-  overflow: hidden;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.list-item__meta {
-  font-size: 0.82rem;
-  color: var(--color-muted);
-}
-
-.list-item__time {
-  flex-shrink: 0;
-  font-size: 0.82rem;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-
-.list-item > .badge {
-  flex-shrink: 0;
-}
-
-.empty {
-  padding: 0.5rem 0;
-  font-size: 0.9rem;
-  color: var(--color-muted);
 }
 
 .badge {

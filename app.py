@@ -74,8 +74,8 @@ if os.getenv("TRUST_PROXY") == "1":
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
 # The database connection (DATABASE_URL) and all stock/sale rules live in
-# inventory.py, shared with the Telegram bot (bot.py).
-get_db = inv.get_db
+# inventory.py, shared with the Telegram bot (bot.py). Every route uses
+# inv.transaction(): commit on success, roll back on error, always close.
 
 GENERIC_ERROR = "Something went wrong and nothing was saved. Please try again."
 
@@ -293,9 +293,7 @@ def dashboard():
     # The whole day in the shop's time zone, as a range the database can use its index for.
     day_start, day_end = inv.day_range(report_date, report_date)
 
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         # Daily sales summary
         cur.execute("""
             SELECT
@@ -363,10 +361,6 @@ def dashboard():
         """)
         recent_activity = cur.fetchall()
 
-    finally:
-        cur.close()
-        conn.close()
-
     return render_template(
         "dashboard.html",
         report_date=report_date,
@@ -383,18 +377,39 @@ def dashboard():
 @app.route("/products")
 @login_required
 def list_products():
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         cur.execute("SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC")
         products = cur.fetchall()
-    finally:
-        cur.close()
-        conn.close()
     return render_template("products.html", products=products, form_ref=uuid.uuid4())
 
 
 DUPLICATE_SKU_MESSAGE = "That SKU is already used by another product (possibly one that was removed). Choose a different SKU."
+
+
+def run_and_flash(action, success_message, failure_note, duplicate_message=None):
+    """
+    Run one change in a single transaction and tell the admin how it went.
+      action(cur)          does the work; raise InventoryError for problems the admin can fix
+      success_message(r)   builds the success text from the action's result
+      duplicate_message    shown if a unique rule is broken (e.g. a SKU that is already used)
+    Returns the action's result, or None if it failed (then nothing was saved).
+    """
+    try:
+        with inv.transaction() as cur:
+            result = action(cur)
+    except inv.InventoryError as e:
+        flash(str(e), "error")
+    except psycopg2.IntegrityError:
+        if duplicate_message is None:
+            log.exception(failure_note)
+        flash(duplicate_message or GENERIC_ERROR, "error")
+    except Exception:
+        log.exception(failure_note)
+        flash(GENERIC_ERROR, "error")
+    else:
+        flash(success_message(result), "success")
+        return result
+    return None
 
 
 def _product_form():
@@ -415,9 +430,7 @@ def _product_form():
 @app.route("/products/add", methods=["POST"])
 @login_required
 def add_product():
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    def add(cur):
         data = _product_form()
         initial_stock = form_number("current_stock", "Opening stock", default=0, whole=True)
         cur.execute("""
@@ -426,36 +439,19 @@ def add_product():
             RETURNING id
         """, (data["sku"], data["name"], data["description"], data["unit_price"], data["cost_price"], data["reorder_level"]))
         product_id = cur.fetchone()["id"]
-
         # Opening stock is recorded as a normal stock-in, so it appears in the history.
         if initial_stock > 0:
             inv.move_stock(cur, product_id, "STOCK_IN", initial_stock, reason="Opening stock", source="web")
+        return data["name"]
 
-        conn.commit()
-        flash(f"Product added: {data['name']}.", "success")
-    except inv.InventoryError as e:
-        conn.rollback()
-        flash(str(e), "error")
-    except psycopg2.IntegrityError:
-        conn.rollback()
-        flash(DUPLICATE_SKU_MESSAGE, "error")
-    except Exception:
-        conn.rollback()
-        log.exception("Adding a product failed")
-        flash(GENERIC_ERROR, "error")
-    finally:
-        cur.close()
-        conn.close()
-
+    run_and_flash(add, lambda name: f"Product added: {name}.", "Adding a product failed", DUPLICATE_SKU_MESSAGE)
     return redirect(url_for("list_products"))
 
 
 @app.route("/products/<uuid:product_id>/edit", methods=["POST"])
 @login_required
 def edit_product(product_id):
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    def edit(cur):
         data = _product_form()
         cur.execute("""
             UPDATE products
@@ -464,44 +460,22 @@ def edit_product(product_id):
             WHERE id = %s
         """, (data["sku"], data["name"], data["description"], data["unit_price"],
               data["cost_price"], data["reorder_level"], str(product_id)))
-        conn.commit()
-        flash("Product updated.", "success")
-    except inv.InventoryError as e:
-        conn.rollback()
-        flash(str(e), "error")
-    except psycopg2.IntegrityError:
-        conn.rollback()
-        flash(DUPLICATE_SKU_MESSAGE, "error")
-    except Exception:
-        conn.rollback()
-        log.exception("Updating a product failed")
-        flash(GENERIC_ERROR, "error")
-    finally:
-        cur.close()
-        conn.close()
 
+    run_and_flash(edit, lambda _: "Product updated.", "Updating a product failed", DUPLICATE_SKU_MESSAGE)
     return redirect(url_for("list_products"))
 
 
 @app.route("/products/<uuid:product_id>/delete", methods=["POST"])
 @login_required
 def delete_product(product_id):
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        # Soft delete to preserve historical sales & stock movement foreign keys
+    def remove(cur):
+        # Soft delete: keeps the product's sales and stock history.
         cur.execute("UPDATE products SET is_active = FALSE, updated_at = NOW() WHERE id = %s AND is_active = TRUE",
                     (str(product_id),))
-        conn.commit()
-        flash("Product removed." if cur.rowcount else "That product was already removed.", "success")
-    except Exception:
-        conn.rollback()
-        log.exception("Removing a product failed")
-        flash(GENERIC_ERROR, "error")
-    finally:
-        cur.close()
-        conn.close()
+        return cur.rowcount
 
+    run_and_flash(remove, lambda removed: "Product removed." if removed else "That product was already removed.",
+                  "Removing a product failed")
     return redirect(url_for("list_products"))
 
 
@@ -511,41 +485,28 @@ def delete_product(product_id):
 @login_required
 def stock_move():
     # movement_type: STOCK_IN (add), STOCK_OUT (remove) or ADJUSTMENT (quantity = amount counted)
-    conn = get_db()
-    cur = conn.cursor()
-    result = None
     try:
-        result = inv.move_stock(
-            cur,
-            request.form.get("product_id"),
-            request.form.get("movement_type"),
-            request.form.get("quantity", ""),
-            reason=request.form.get("reason", ""),
-            reference=request.form.get("reference_code", ""),
-            source="web",
-            client_ref=request.form.get("client_ref"),
-        )
-        conn.commit()
-        label = inv.MOVEMENT_LABELS[result["movement_type"]]
-        flash(f"{label} saved: {result['name']} {result['before']} → {result['after']}.", "success")
+        with inv.transaction() as cur:
+            result = inv.move_stock(
+                cur,
+                request.form.get("product_id"),
+                request.form.get("movement_type"),
+                request.form.get("quantity", ""),
+                reason=request.form.get("reason", ""),
+                reference=request.form.get("reference_code", ""),
+                source="web",
+                client_ref=request.form.get("client_ref"),
+            )
     except inv.AlreadyRecorded as e:
-        conn.rollback()
-        result = None
         flash(str(e), "success")
     except inv.InventoryError as e:
-        conn.rollback()
-        result = None
         flash(f"Stock not updated: {e}", "error")
     except Exception:
-        conn.rollback()
-        result = None
         log.exception("Stock change failed")
         flash(GENERIC_ERROR, "error")
-    finally:
-        cur.close()
-        conn.close()
-
-    if result:
+    else:
+        label = inv.MOVEMENT_LABELS[result["movement_type"]]
+        flash(f"{label} saved: {result['name']} {result['before']} → {result['after']}.", "success")
         inv.send_low_stock_alerts([result])
     return redirect(url_for("list_products"))
 
@@ -553,9 +514,7 @@ def stock_move():
 @app.route("/stock/history")
 @login_required
 def stock_history():
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         cur.execute("""
             SELECT sm.*, p.name AS product_name, p.sku, COALESCE(st.full_name, 'Admin') AS done_by
             FROM stock_movements sm
@@ -565,9 +524,6 @@ def stock_history():
             LIMIT 200
         """)
         movements = cur.fetchall()
-    finally:
-        cur.close()
-        conn.close()
     return render_template("stock_history.html", movements=movements)
 
 
@@ -577,14 +533,9 @@ def stock_history():
 @login_required
 def create_sale():
     if request.method == "GET":
-        conn = get_db()
-        cur = conn.cursor()
-        try:
+        with inv.transaction() as cur:
             cur.execute("SELECT * FROM products WHERE is_active = TRUE AND current_stock > 0 ORDER BY name ASC")
             products = cur.fetchall()
-        finally:
-            cur.close()
-            conn.close()
         return render_template("new_sale.html", products=products, form_ref=uuid.uuid4())
 
     # Accepts JSON ({"items": [{"product_id", "quantity"}], ...}) or the form (product_id[] + quantity[])
@@ -599,40 +550,32 @@ def create_sale():
         items = [{"product_id": pid, "quantity": q or 0}
                  for pid, q in zip(request.form.getlist("product_id[]"), request.form.getlist("quantity[]"))]
 
-    conn = get_db()
-    cur = conn.cursor()
     try:
-        sale = inv.record_sale(
-            cur, items,
-            payment_method=data.get("payment_method", "CASH"),
-            tx_ref=data.get("tx_ref"),
-            receipt_number=data.get("receipt_number"),
-            source="web",
-            client_ref=data.get("client_ref"),
-        )
-        conn.commit()
+        with inv.transaction() as cur:
+            sale = inv.record_sale(
+                cur, items,
+                payment_method=data.get("payment_method", "CASH"),
+                tx_ref=data.get("tx_ref"),
+                receipt_number=data.get("receipt_number"),
+                source="web",
+                client_ref=data.get("client_ref"),
+            )
     except inv.AlreadyRecorded as e:
-        conn.rollback()
         if request.is_json:
             return jsonify({"message": str(e)}), 200
         flash(str(e), "success")
         return redirect(url_for("dashboard"))
     except inv.InventoryError as e:
-        conn.rollback()
         if request.is_json:
             return jsonify({"error": str(e)}), 400
         flash(f"Sale not recorded: {e}", "error")
         return redirect(url_for("create_sale"))
     except Exception:
-        conn.rollback()
         log.exception("Recording a sale failed")
         if request.is_json:
             return jsonify({"error": GENERIC_ERROR}), 500
         flash(GENERIC_ERROR, "error")
         return redirect(url_for("create_sale"))
-    finally:
-        cur.close()
-        conn.close()
 
     inv.send_low_stock_alerts(sale["lines"])
     if request.is_json:
@@ -646,13 +589,8 @@ def create_sale():
 @app.route("/users")
 @login_required
 def list_users():
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         staff = inv.list_staff(cur)
-    finally:
-        cur.close()
-        conn.close()
     for person in staff:
         person["invite_link"] = inv.invite_link(person["invite_code"])
     return render_template(
@@ -663,28 +601,6 @@ def list_users():
     )
 
 
-def _staff_action(action, success_message):
-    """Run one staff change in a transaction and flash the result. Returns the action's result or None."""
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        result = action(cur)
-        conn.commit()
-        flash(success_message(result), "success")
-        return result
-    except inv.InventoryError as e:
-        conn.rollback()
-        flash(str(e), "error")
-    except Exception:
-        conn.rollback()
-        log.exception("Saving a user failed")
-        flash(GENERIC_ERROR, "error")
-    finally:
-        cur.close()
-        conn.close()
-    return None
-
-
 def _alerts_checked():
     return request.form.get("low_stock_alerts") == "on"
 
@@ -693,9 +609,10 @@ def _alerts_checked():
 @login_required
 def add_user():
     name = request.form.get("full_name", "").strip()
-    staff_id = _staff_action(
+    staff_id = run_and_flash(
         lambda cur: inv.create_staff(cur, name, request.form.get("phone"), _alerts_checked()),
         lambda _: f"{name} added. Send them their Telegram invite link.",
+        "Adding a user failed",
     )
     # Show the new person's invite link straight away.
     return redirect(url_for("list_users", invite=staff_id) if staff_id else url_for("list_users"))
@@ -704,9 +621,10 @@ def add_user():
 @app.route("/users/<uuid:staff_id>/edit", methods=["POST"])
 @login_required
 def edit_user(staff_id):
-    _staff_action(
+    run_and_flash(
         lambda cur: inv.update_staff(cur, staff_id, request.form.get("full_name"), request.form.get("phone"), _alerts_checked()),
         lambda _: "User updated.",
+        "Updating a user failed",
     )
     return redirect(url_for("list_users"))
 
@@ -715,9 +633,10 @@ def edit_user(staff_id):
 @login_required
 def set_user_status(staff_id):
     active = request.form.get("active") == "1"
-    _staff_action(
+    run_and_flash(
         lambda cur: inv.set_staff_active(cur, staff_id, active),
         lambda name: f"{name} can use the bot again." if active else f"{name} is deactivated and can no longer use the bot.",
+        "Changing a user's status failed",
     )
     return redirect(url_for("list_users"))
 
@@ -725,9 +644,10 @@ def set_user_status(staff_id):
 @app.route("/users/<uuid:staff_id>/reset-link", methods=["POST"])
 @login_required
 def reset_user_link(staff_id):
-    name = _staff_action(
+    name = run_and_flash(
         lambda cur: inv.reset_telegram_link(cur, staff_id),
         lambda name: f"New invite link created for {name}. Their old Telegram connection was removed.",
+        "Creating a new invite link failed",
     )
     return redirect(url_for("list_users", invite=str(staff_id)) if name else url_for("list_users"))
 
@@ -738,13 +658,8 @@ def reset_user_link(staff_id):
 @login_required
 def reports():
     start, end = inv.parse_date_range(request.args.get("from"), request.args.get("to"))
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         report = inv.build_report(cur, start, end)
-    finally:
-        cur.close()
-        conn.close()
     today = inv.today()
     quick_ranges = [  # (label, start date); each ends today
         ("Today", today),
@@ -759,13 +674,8 @@ def reports():
 @login_required
 def export_report():
     start, end = inv.parse_date_range(request.args.get("from"), request.args.get("to"))
-    conn = get_db()
-    cur = conn.cursor()
-    try:
+    with inv.transaction() as cur:
         rows = inv.sales_lines_for_export(cur, start, end)
-    finally:
-        cur.close()
-        conn.close()
 
     def cell(value):
         # Stop spreadsheet apps from running text such as "=HYPERLINK(...)" as a formula.

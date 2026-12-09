@@ -36,18 +36,40 @@ A Python (Flask) and PostgreSQL (Supabase-compatible) inventory and point-of-sal
 
 ```text
 .
-├── app.py              # Flask website: routes for every page
-├── inventory.py        # Shared rules for stock, sales, staff and reports (used by app.py AND bot.py)
-├── bot.py              # Telegram bot for staff (run: python bot.py)
-├── telegram_api.py     # Small Telegram Bot API client
-├── schema.sql          # Original tables and indexes
-├── migrations/         # Database changes to run after schema.sql, in order
-├── templates/          # Jinja2 pages (dashboard, products, stock history, new sale, users, reports…)
-├── static/             # CSS, JavaScript, images
-├── dev/                # Local practice database + sample data (development only)
-├── .env.example        # Settings to copy into .env
+├── app.py                  # Flask website: one route per page/action
+├── inventory.py            # Shared rules for stock, sales, staff, reports + database helpers
+│                           #   (used by app.py AND bot.py, so both behave the same)
+├── bot.py                  # Telegram bot for staff (run: python bot.py)
+├── telegram_api.py         # Small Telegram Bot API client
+├── schema.sql              # Original tables and indexes
+├── migrations/             # Database changes to run after schema.sql, in order
+├── templates/
+│   ├── base.html           # Page skeleton shared by every page
+│   ├── layouts/app.html    # Sidebar + top bar for signed-in pages
+│   ├── partials/           # Reusable pieces: flash messages, icons
+│   └── *.html              # One template per page (dashboard, products, new_sale, users, reports…)
+├── static/
+│   ├── css/main.css        # Colors, forms, buttons, cards, tables, dialogs (shared by all pages)
+│   ├── css/layout.css      # Sidebar + top bar
+│   ├── css/pages/          # Styles used by a single page
+│   ├── js/core/            # Shared by pages: ui.js (helpers, confirm pop-up), app-shell.js (phone menu)
+│   ├── js/pages/           # One script per page
+│   └── images/
+├── dev/                    # Local practice database + sample data (development only)
+├── .env.example            # Every setting, explained; copy to .env
 └── requirements.txt
 ```
+
+**Where to change things**
+
+| To change… | Edit |
+| :--- | :--- |
+| A stock, sale or staff rule (applies to web **and** Telegram) | `inventory.py` |
+| A web page's URL, form handling or data | `app.py` (route) + `templates/<page>.html` |
+| How a page looks | `static/css/pages/<page>.css`, or `static/css/main.css` for shared parts |
+| What a page does in the browser | `static/js/pages/<page>.js` |
+| A bot message or button | `bot.py` |
+| The database structure | a new file in `migrations/` (never edit an applied one) |
 
 ## Database Schema Overview
 

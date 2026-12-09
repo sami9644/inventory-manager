@@ -18,8 +18,7 @@
 
     {% include "partials/_flash.html" %}
 
-    {# Contract with the backend: POST /login, fields "username" and "password".
-       While APP_CONFIG.useMockApi is true, login.js handles the submit instead. #}
+    {# Posts to /login (app.py) with "username" and "password"; login.js only adds inline validation. #}
     <form id="login-form" class="form" method="post" action="{{ url_for('login') }}"
           data-success-url="{{ url_for('dashboard') }}">
       {{ csrf_field() }}

@@ -64,15 +64,6 @@
   outline-offset: -2px;
 }
 
-.sidebar__section {
-  margin: 1.25rem 0.75rem 0.4rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(196, 220, 216, 0.6);
-}
-
 .sidebar__footer {
   display: flex;
   align-items: center;

@@ -14,7 +14,6 @@ import logging
 import os
 import sys
 import time
-from contextlib import contextmanager
 
 import inventory as inv
 import telegram_api as tg
@@ -84,17 +83,7 @@ PENDING_ALERTS = []  # stock changes to check for low-stock alerts after commit
 
 # ---------- Helpers ----------
 
-@contextmanager
-def database():
-    conn = inv.get_db()
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+database = inv.connection  # one transaction per update: commit on success, roll back on error
 
 
 def send(chat_id, text, markup=None):

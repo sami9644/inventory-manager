@@ -12,6 +12,7 @@ import os
 import secrets
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -57,6 +58,32 @@ class AlreadyRecorded(InventoryError):
 
 def get_db():
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor, connect_timeout=10)
+
+
+@contextmanager
+def connection():
+    """
+    One database transaction:
+        with inv.connection() as conn:
+            ...
+    Commits when the block ends normally, rolls back if it raises, always closes.
+    """
+    conn = get_db()
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+@contextmanager
+def transaction():
+    """Like connection(), but gives a cursor directly:  with inv.transaction() as cur: ..."""
+    with connection() as conn:
+        yield conn.cursor()
 
 
 # ---------- Dates in the shop's time zone ----------
@@ -362,9 +389,7 @@ def send_low_stock_alerts(changes, wait=False):
 
 def _send_alerts(crossed):
     try:
-        conn = get_db()
-        try:
-            cur = conn.cursor()
+        with transaction() as cur:
             cur.execute(
                 """
                 SELECT telegram_user_id FROM staff
@@ -372,8 +397,6 @@ def _send_alerts(crossed):
                 """
             )
             recipients = [row["telegram_user_id"] for row in cur.fetchall()]
-        finally:
-            conn.close()
     except Exception:  # noqa: BLE001
         log.exception("Low-stock alerts: could not load recipients")
         return 0
